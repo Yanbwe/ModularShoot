@@ -46,3 +46,4 @@ logs
 ### Worktrees ###
 .worktrees/
 .venv
+private-docs
