@@ -16,6 +16,10 @@ import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.neoforge.event.ItemStackedOnOtherEvent;
+import org.jetbrains.annotations.Nullable;
+import org.yanbwe.modularshoot.api.ApiErrorCode;
+import org.yanbwe.modularshoot.api.ApiResult;
+import org.yanbwe.modularshoot.api.InstallOutcome;
 import org.yanbwe.modularshoot.component.GunData;
 import org.yanbwe.modularshoot.component.ModularShootDataComponents;
 import org.yanbwe.modularshoot.registry.gun.GunRegistry;
@@ -37,14 +41,14 @@ import org.yanbwe.modularshoot.util.GunRecognition;
  *       and play a sound. On failure the event is cancelled too, which
  *       suppresses the vanilla swap so the plugin and gun stay in their
  *       original slots; the localized failure reason is shown in the action
- *       bar (P3 fix).</li>
+ *       bar.</li>
  *   <li>All other cursor/slot combinations → ignored.</li>
  * </ul>
  *
- * <p>Unlike the previous design, this handler does <strong>not</strong>
- * discriminate between client and server — the install logic runs identically
- * on both sides, matching how Apotheosis handles gem socketing. Because
- * {@link PluginInstallService#installPlugin} now operates on <strong>copies</strong>
+ * <p>This handler does <strong>not</strong> discriminate between client and
+ * server — the install logic runs identically on both sides, matching how
+ * Apotheosis handles gem socketing. Because
+ * {@link PluginInstallService#installPlugin} operates on <strong>copies</strong>
  * and the results are written via {@code slot.set()} / {@code access.set()},
  * container sync handles the rest.</p>
  *
@@ -63,8 +67,8 @@ import org.yanbwe.modularshoot.util.GunRecognition;
  *       the item-picker tab's {@code CONTAINER} slots are virtual templates
  *       that never reach {@code doClick}, so stacking there is untouched.</li>
  *   <li>Sound and rejection messages are shown locally on the client for
- *       creative-menu clicks, since the server never fires there (W7's
- *       single-audible-effect guarantee is preserved in real containers).</li>
+ *       creative-menu clicks, since the server never fires there. Real
+ *       containers play a single audible effect.</li>
  *   <li>The consumed plugin lives on the creative cursor (client-side only);
  *       this is invisible to the server and harmless in creative mode,
  *       exactly like Apotheosis's gem socketing.</li>
@@ -72,9 +76,8 @@ import org.yanbwe.modularshoot.util.GunRecognition;
  *
  * <h2>Known limitations</h2>
  * <ul>
- *   <li><b>Sound feedback (W7).</b> The install sound is read from the gun
- *       definition's {@code sounds.plugin_install} slot (data-driven, 设计文档
- *       §音效系统); when the slot is unconfigured the install is silent. In
+ *   <li><b>Sound feedback.</b> The install sound is read from the gun
+ *       definition's {@code sounds.plugin_install} slot (data-driven); when the slot is unconfigured the install is silent. In
  *       real containers the sound is played only on the server side (and
  *       synced to the client) to avoid a doubled audible effect from the
  *       bilateral event firing; in the creative menu it is played locally on
@@ -85,17 +88,15 @@ import org.yanbwe.modularshoot.util.GunRecognition;
  *       {@code PostPluginInstallEvent} and play their own sound.</li>
  * </ul>
  *
- * <p><b>Known cleanup (阶段 6):</b> this class (common plugin) currently
- * imports {@code net.minecraft.client.Minecraft} and
+ * <p><b>Layer note:</b> this class (common plugin) currently imports
+ * {@code net.minecraft.client.Minecraft} and
  * {@code net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen}
  * (client) for the creative-menu detection in
- * {@link #isCreativeMenuClick(Player)}. This predates the common&rarr;client
- * separation drive and is recorded here as a known follow-up item — it is not
- * migrated in this change to avoid scope creep. Dedicated-server safety is
- * preserved because the server never resolves these client references: the
- * callers short-circuit on {@code player.level().isClientSide()} first, so the
+ * {@link #isCreativeMenuClick(Player)}. Dedicated-server safety is preserved
+ * because the server never resolves these client references: the callers
+ * short-circuit on {@code player.level().isClientSide()} first, so the
  * lazy/short-circuit resolution never evaluates them server-side (as explained
- * above). No logic changes are implied.</p>
+ * above). The import remains a known layering limitation.</p>
  *
  * @see PluginInstallService
  */
@@ -104,7 +105,7 @@ public final class PluginInstallEventHandler {
     /** Translation key for the action-bar warning shown when installation fails. */
     public static final String INSTALL_FAILED_KEY = "modularshoot.install_failed";
 
-    /** 枪械定义 sounds 中的插件安装音效槽位名（设计文档 §音效系统）。 */
+    /** 枪械定义 sounds 中的插件安装音效槽位名。 */
     private static final String INSTALL_SOUND_SLOT = "plugin_install";
 
     public PluginInstallEventHandler() {
@@ -130,7 +131,7 @@ public final class PluginInstallEventHandler {
      * In real containers the sound is played only on the server side (synced
      * to the client); inside the creative menu — where the event fires on the
      * client only — sound and rejection messages are played locally
-     * (W7 fix, see class Javadoc).
+     * (see class Javadoc).
      * On failure the event is cancelled as well so the vanilla item swap is
      * suppressed and both items stay in their original slots; the localized
      * rejection reason is shown in the action bar.</p>
@@ -153,14 +154,14 @@ public final class PluginInstallEventHandler {
         ItemStack stackedOnItem = event.getStackedOnItem();
 
         // 附加已由 PluginInstallService 在服务端副本上完成（installPlugin 内部的
-        // 服务端守卫 + 惰性附加，设计规格 §5.2），本 handler 不再预附加。
+        // 服务端守卫 + 惰性附加），本 handler 不再预附加。
 
         // Attempt installation (operates on copies, never mutates originals).
-        PluginInstallService.InstallResult result = PluginInstallService.installPlugin(
+        ApiResult<InstallOutcome> result = PluginInstallService.installPlugin(
                 stackedOnItem, carriedItem, player, player.level().registryAccess());
 
-        if (result.success()) {
-            applyInstallResult(event, player, slot, access, stackedOnItem, result);
+        if (result.isSuccess()) {
+            applyInstallResult(event, player, slot, access, stackedOnItem, result.orElseThrow());
         } else {
             rejectInstall(event, player, result);
         }
@@ -202,9 +203,9 @@ public final class PluginInstallEventHandler {
      *
      * <p>The modified gun copy is placed into the slot via {@link Slot#set}
      * and the consumed plugin copy onto the cursor via {@link SlotAccess#set};
-     * cancelling suppresses the vanilla item swap. Data-driven sound feedback
-     * (W7 fix): the pitch is drawn independently on each side (client and
-     * server random sources are unrelated, so there is no alignment promise),
+     * cancelling suppresses the vanilla item swap. The pitch is drawn
+     * independently on each side (client and server random sources are
+     * unrelated, so there is no alignment promise),
      * but the sound is only played on the server side (and synced to the
      * client) to avoid a doubled audible effect from the bilateral event
      * firing. The sound event itself is read from the gun definition's
@@ -219,14 +220,14 @@ public final class PluginInstallEventHandler {
      */
     private static void applyInstallResult(ItemStackedOnOtherEvent event, Player player,
             Slot slot, SlotAccess access, ItemStack stackedOnItem,
-            PluginInstallService.InstallResult result) {
+            InstallOutcome result) {
         slot.set(result.installedGun());
         access.set(result.consumedPlugin());
         event.setCanceled(true);
         float pitch = 1.5F + 0.35F * (1 - 2 * player.getRandom().nextFloat());
         // One sound per perceived event: server side (synced to the client) in
         // real containers, or locally on the client inside the creative menu
-        // where the server never fires (W7 fix, see class Javadoc).
+        // where the server never fires (see class Javadoc).
         if (!player.level().isClientSide() || isCreativeMenuClick(player)) {
             playInstallSound(player, stackedOnItem, pitch);
         }
@@ -235,7 +236,7 @@ public final class PluginInstallEventHandler {
     /**
      * Cancels the event on failure, suppressing the vanilla item swap.
      *
-     * <p>P3 fix: the plugin and gun stay in their original slots instead of
+     * <p>The plugin and gun stay in their original slots instead of
      * confusingly exchanging places. The localized rejection reason is shown
      * in the action bar — on the server side in real containers, or locally
      * on the client inside the creative menu where the server never fires
@@ -248,14 +249,59 @@ public final class PluginInstallEventHandler {
      * @param result the failed install result
      */
     private static void rejectInstall(ItemStackedOnOtherEvent event, Player player,
-            PluginInstallService.InstallResult result) {
+            ApiResult<InstallOutcome> result) {
         event.setCanceled(true);
         if (!player.level().isClientSide() || isCreativeMenuClick(player)) {
             Component message = Component.translatable(INSTALL_FAILED_KEY)
-                    .append(result.errorMessage()
-                            .orElse(Component.translatable("modularshoot.install.error.generic")));
+                    .append(failureMessage(result.errorCode(), result.messageOrNull()));
             player.displayClientMessage(message, true);
         }
+    }
+
+    /**
+     * Builds the player-facing reason for a failed install.
+     *
+     * <p>A specific detail from the pipeline (validator message, cancel
+     * reason, or the slot-specific message chosen by
+     * {@link PluginInstallService}) always wins. When the failure carries no
+     * detail, the code is mapped to a plain-language fallback so the player
+     * never sees a missing translation key or an internal term.</p>
+     *
+     * @param code   the failure code
+     * @param detail the detailed message, or {@code null}
+     * @return the message shown in the action bar
+     */
+    public static Component failureMessage(@Nullable ApiErrorCode code, @Nullable Component detail) {
+        if (detail != null) {
+            return detail;
+        }
+        return Component.translatable(fallbackKey(code));
+    }
+
+    /**
+     * Maps a failure code to a self-contained translation key used when the
+     * pipeline supplied no detail message. Codes whose messages need
+     * arguments (such as exclusive-group conflicts) fall back to the generic
+     * text instead.
+     *
+     * @param code the failure code, possibly {@code null}
+     * @return the translation key
+     */
+    public static String fallbackKey(@Nullable ApiErrorCode code) {
+        if (code == null) {
+            return "modularshoot.install.error.generic";
+        }
+        return switch (code) {
+            case NOT_A_PLUGIN -> "modularshoot.install.error.not_plugin";
+            case NOT_A_GUN, MISSING_GUN_DATA -> "modularshoot.install.error.no_gun_data";
+            case PLUGIN_NOT_FOUND -> "modularshoot.install.error.missing_definition";
+            case NO_MATCHING_TYPE -> "modularshoot.install.error.no_matching_type";
+            case SLOTS_FULL -> "modularshoot.install.error.slots_full";
+            case ALREADY_INSTALLED -> "modularshoot.install.error.already_installed";
+            case CANCELLED -> "modularshoot.install.error.blocked";
+            case LOCKED -> "modularshoot.uninstall.error.locked";
+            default -> "modularshoot.install.error.generic";
+        };
     }
 
     /**
@@ -281,8 +327,7 @@ public final class PluginInstallEventHandler {
     }
 
     /**
-     * Checks whether a stack is a binding-aware plugin item (设计规格 物品绑定
-     * 系统 §4.1): a native {@code modularshoot:plugin} carrying
+     * Checks whether a stack is a binding-aware plugin item: a native {@code modularshoot:plugin} carrying
      * {@link org.yanbwe.modularshoot.component.PluginData}, or an item whose
      * id is bound to a plugin via the {@code modularshoot:plugin_items}
      * binding table.
@@ -296,11 +341,11 @@ public final class PluginInstallEventHandler {
     }
 
     /**
-     * 播放插件安装音效（设计文档 §音效系统 — 数据驱动安装音效）。
+     * 播放插件安装音效。
      *
      * <p>音效从枪械定义 {@code sounds} 的 {@value #INSTALL_SOUND_SLOT} 槽位读取；
      * 槽位未配置、枪械定义不存在或音效未注册时静音，不播放任何声音。真实容器内
-     * 仅服务端调用（同步给客户端），保持 W7 的"单次可闻效果"约定；创造菜单内由
+     * 仅服务端调用（同步给客户端），保持"单次可闻效果"约定；创造菜单内由
      * 客户端本地调用（服务端在该场景从不触发事件）。扩展模组需要自定义安装音效
      * 可监听 {@code PostPluginInstallEvent}。</p>
      *

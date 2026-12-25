@@ -11,8 +11,7 @@ import net.minecraft.resources.ResourceLocation;
 import org.jetbrains.annotations.Nullable;
 
 /**
- * Client-side projection of a bullet's server-side snapshot data
- * (设计文档 §特性视觉钩子, line 1298: {@code onVisualTick} 参数 — 快照).
+ * Client-side projection of a bullet's server-side snapshot data.
  *
  * <p>This is a slimmed-down, client-safe view of the server-side
  * {@link org.yanbwe.modularshoot.bullet.BulletSnapshot}. It carries only the
@@ -20,9 +19,9 @@ import org.jetbrains.annotations.Nullable;
  * appearance in-flight: the frozen {@code stats} map, the activated
  * {@code traits} map, the gun definition id and the shooter uuid. It
  * deliberately omits server-only fields such as the damage-type holder and
- * the per-bullet working-memory state map (设计文档 §子弹快照).</p>
+ * the per-bullet working-memory state map.</p>
  *
- * <p><strong>Common-layer placement (W24).</strong> This class lives in the
+ * <p><strong>Common-layer placement.</strong> This class lives in the
  * {@code network} package (common layer) rather than the {@code client}
  * package, because it is embedded inside
  * {@link BulletS2CPacket.FullBulletEntry} and serialised by

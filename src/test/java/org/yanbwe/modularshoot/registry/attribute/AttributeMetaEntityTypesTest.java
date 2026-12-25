@@ -21,7 +21,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * <p>The codec resolves entity type names through
  * {@code BuiltInRegistries.ENTITY_TYPE}, whose static initializer requires a
  * bootstrapped game. Following the probe-verified pattern of
- * {@link org.yanbwe.modularshoot.ModularShootAPIItemBindingTest}, a static
+ * {@link org.yanbwe.modularshoot.api.ModularShootAPIItemBindingTest}, a static
  * block bootstraps the vanilla registries once per JVM; this test only
  * <em>reads</em> entity types, so no {@code GameData.unfreezeData()} is
  * needed.</p>

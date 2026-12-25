@@ -1,15 +1,11 @@
 package org.yanbwe.modularshoot.registry.gun;
 
-import java.util.Collections;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.CopyOnWriteArrayList;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
@@ -20,96 +16,90 @@ import org.yanbwe.modularshoot.component.GunData;
 import org.yanbwe.modularshoot.component.ModularShootDataComponents;
 import org.yanbwe.modularshoot.datapack.RegistrationCoordinator;
 import org.yanbwe.modularshoot.item.ModularShootItems;
+import org.yanbwe.modularshoot.registry.DefinitionResolver;
+import org.yanbwe.modularshoot.registry.DefinitionSource;
 import org.yanbwe.modularshoot.registry.ModularShootRegistries;
-import org.yanbwe.modularshoot.registry.RegistryLookupCache;
+import org.yanbwe.modularshoot.registry.RegistrationHandle;
+import org.yanbwe.modularshoot.registry.ResolvedDefinition;
 import org.yanbwe.modularshoot.util.GunRecognition;
 
 /**
  * Query, factory and registration API for the {@code modularshoot:guns}
  * dynamic registry.
  *
- * <p>The gun registry is a datapack-driven dynamic registry registered via
- * NeoForge's {@code DataPackRegistryEvent} (see
- * {@link ModularShootRegistries#GUNS_KEY}). Its contents are populated from
- * datapack JSONs when a world is loaded and synced to clients on connect;
- * it is <strong>empty on the main menu</strong> (设计文档 §加载顺序). Every
- * query method therefore takes a {@link RegistryAccess} (or a {@link Level}
- * that provides one) so the caller supplies the correct runtime view.</p>
+ * <p>The datapack source is the dynamic registry registered via NeoForge's
+ * {@code DataPackRegistryEvent} (see {@link ModularShootRegistries#GUNS_KEY}).
+ * It is populated from datapack JSONs when a world is loaded and synced to
+ * clients on connect; the datapack source is <strong>empty on the main
+ * menu</strong>. Java API and snapshot provider
+ * definitions live in the resolver instead, so they are queryable whenever a
+ * {@link RegistryAccess} is supplied. Every query method takes a
+ * {@link RegistryAccess} (or a {@link Level} that provides one) so the caller
+ * supplies the correct runtime view for the datapack source.</p>
  *
- * <p>This class supports three registration/query sources (设计文档
- * §注册冲突与覆盖, 改进① 动态定义来源):
+ * <p>This class is the gun-facing facade of
+ * {@link org.yanbwe.modularshoot.registry.DefinitionResolver}. Three sources
+ * contribute gun definitions:
  * <ul>
  *   <li><b>Datapack JSON</b> &mdash; entries loaded from
  *       {@code data/<namespace>/modularshoot/guns/<id>.json} during world
  *       load or {@code /reload}. Handled automatically by NeoForge's
- *       {@code DataPackRegistryEvent}.</li>
+ *       {@code DataPackRegistryEvent}; the dynamic registry stays the
+ *       datapack backing store.</li>
  *   <li><b>Java API</b> &mdash; entries registered programmatically via
  *       {@link #registerGun} during mod initialisation. Java-API-registered
- *       ids take priority over datapack entries with the same id; the
- *       framework's {@link RegistrationCoordinator} tracks every claimed id
- *       so that later datapack loads cannot override them (设计文档
- *       §注册冲突与覆盖, line 2289).</li>
- *   <li><b>Dynamic providers</b> &mdash; definitions computed at query time
- *       via {@link #registerGunDefinitionProvider}, consulted after the Java
- *       API map and before the datapack registry; the first non-empty
- *       provider result wins. Provider-defined ids are <em>not</em>
- *       enumerated by {@link #getAllGunIds} (they are query-time only) and
- *       are <em>not</em> marked with {@link RegistrationCoordinator}, so a
- *       datapack JSON with the same id loads silently and is shadowed at
- *       query time (改进① 动态定义来源).</li>
+ *       ids take priority over provider and datapack entries with the same
+ *       id; the framework's {@link RegistrationCoordinator} tracks each
+ *       claimed id until its final registration handle is unregistered.</li>
+ *   <li><b>Providers</b> &mdash; definitions supplied through
+ *       {@link #registerGunDefinitionProvider}. Every provider supplies one
+ *       enumerable snapshot through
+ *       {@link GunDefinitionProvider#getDefinitions()}; the map is copied at
+ *       registration, can be refreshed through its
+ *       {@link org.yanbwe.modularshoot.registry.RegistrationHandle}, is
+ *       enumerated by {@link #getAllGunIds} and takes part in conflict
+ *       reporting. There is no query-time definition provider mode.</li>
  * </ul>
  *
- * <p>Because the dynamic registry is frozen after world load, Java-API-
- * registered entries are kept in an internal map and merged with the
- * datapack registry on every query. From the caller's perspective both
- * sources share the same logical registry. Java-API entries survive
- * {@code /reload} because they are not part of the per-world datapack
- * registry instance (设计文档 §注册冲突与覆盖).</p>
+ * <p><b>Precedence</b> for one id is {@code JAVA_API > PROVIDER > DATAPACK}.
+ * Within one source the later registration wins. Every override that decides
+ * the winning definition is recorded as a {@code WARN} conflict in
+ * {@link org.yanbwe.modularshoot.datapack.ValidationReport#global()}; a
+ * provider definition is never silently shadowed by a datapack entry.</p>
  *
- * <p>The {@link #createGunStack(ResourceLocation)} factory methods do
- * <strong>not</strong> query the registry, so they are safe to call before a
- * world is loaded (e.g. for creative tabs). The
- * {@link #createGunStack(ResourceLocation, RegistryAccess)} overloads
- * <em>do</em> query the registry and call
- * {@link AttributeModifierService#applyModifiers}, so they require a loaded
- * world. For {@code attribute_mount = item} they write the
+ * <p>Java-API and provider registrations survive {@code /reload} because
+ * they are not part of the per-world datapack registry instance. Each
+ * mutation advances
+ * {@link org.yanbwe.modularshoot.registry.DefinitionGeneration}.</p>
+ *
+ * <p>Because the datapack registry is frozen after world load, Java API and
+ * provider definitions are kept in the resolver and merged with the datapack
+ * registry on every query. From the caller's perspective all sources share one
+ * logical registry. Java API and provider entries survive {@code /reload}
+ * because they are not part of the per-world datapack registry instance.</p>
+ *
+ * <p>The deprecated {@link #createGunStack(ResourceLocation)} and
+ * {@link #createGunStack(ResourceLocation, UUID)} factories do
+ * <strong>not</strong> query any definition and do not write
+ * {@code ATTRIBUTE_MODIFIERS}; they are safe before a world is loaded (e.g.
+ * for creative tabs) but require the caller to apply modifiers afterwards.
+ * The {@link #createGunStack(ResourceLocation, RegistryAccess)} and
+ * {@link #createGunStack(ResourceLocation, UUID, RegistryAccess)} overloads
+ * resolve the definition through {@link DefinitionResolver} (datapack, Java API
+ * or snapshot provider) and call {@link AttributeModifierService#applyModifiers}.
+ * For {@code attribute_mount = item} they write the
  * {@code ATTRIBUTE_MODIFIERS} component; for
  * {@code attribute_mount = player} they set it to
  * {@code ItemAttributeModifiers.EMPTY}, because mounting responsibility is
  * transferred to the declaring side. Callers that need item-side modifiers
  * should first query
- * {@link org.yanbwe.modularshoot.ModularShootAPI#getAttributeMount}.</p>
+ * {@link org.yanbwe.modularshoot.api.ModularShootAPI#getAttributeMount}.</p>
  *
  * <p>All methods are static utility methods; the class is not instantiable.</p>
  */
 public final class GunRegistry {
-    /**
-     * Internal store of gun definitions registered via the Java API.
-     *
-     * <p>Keyed by gun id. Uses {@link ConcurrentHashMap} so that concurrent
-     * reads from query methods safely observe writes from the mod-init
-     * thread (设计文档 §注册表并发策略). Entries are stable for the
-     * lifetime of the process and are merged with the datapack registry on
-     * every query.</p>
-     */
-    private static final Map<ResourceLocation, GunDefinition> JAVA_API_GUNS =
-            new ConcurrentHashMap<>();
-
-    /**
-     * Registered dynamic definition providers, queried in registration
-     * order between the Java API map and the datapack registry
-     * (改进① 动态定义来源).
-     *
-     * <p>Uses {@link CopyOnWriteArrayList} so concurrent reads from query
-     * methods safely observe writes from any thread (same concurrency
-     * contract as {@link #JAVA_API_GUNS}).</p>
-     */
-    private static final List<GunDefinitionProvider> DEFINITION_PROVIDERS =
-            new CopyOnWriteArrayList<>();
-
-    /** Per-{@link net.minecraft.core.Registry} weak-reference datapack lookup cache. */
-    private static final RegistryLookupCache<GunDefinition> LOOKUP_CACHE =
-            new RegistryLookupCache<>();
+    /** Resolver kind backing every gun query and enumeration of this class. */
+    private static final DefinitionResolver.Kind<GunDefinition> KIND = DefinitionResolver.GUNS;
 
     private GunRegistry() {
     }
@@ -121,68 +111,75 @@ public final class GunRegistry {
      *
      * <p>Must be called during mod initialisation (before datapack loading
      * begins, i.e. in the mod constructor or
-     * {@code FMLCommonSetupEvent}). The registered id is marked with
-     * {@link RegistrationCoordinator#markJavaApiRegistered} so that any
-     * later datapack JSON attempting to register the same id is rejected
-     * with a {@code WARN} (设计文档 §注册冲突与覆盖, line 2289).</p>
+     * {@code FMLCommonSetupEvent}). Registration marks the id with
+     * {@link RegistrationCoordinator#markJavaApiRegistered}; the claim is
+     * released when the final handle for the id is unregistered. The
+     * definition takes priority over provider and datapack entries with the
+     * same id and every override is reported as a {@code WARN} conflict in
+     * {@link org.yanbwe.modularshoot.datapack.ValidationReport#global()}.</p>
      *
-     * <p>Java-API-registered entries are kept in an internal map and merged
-     * with the datapack registry on every query ({@link #getGun},
-     * {@link #getAllGunIds}). They survive {@code /reload} because they are
-     * not part of the per-world datapack registry instance.</p>
+     * <p>Java-API-registered entries are kept in the resolver and survive
+     * {@code /reload} because they are not part of the per-world datapack
+     * registry instance.</p>
      *
-     * <p>Re-registering the same id replaces the previous definition and
-     * is otherwise a no-op (the {@link RegistrationCoordinator} mark is
-     * idempotent).</p>
+     * <p>Re-registering the same id replaces the previous definition: the
+     * earlier handle becomes inactive and the generation advances.</p>
      *
      * @param gunId      the gun definition id, e.g.
      *                   {@code modularshoot:sniper_rifle}; must not be
      *                   {@code null}
      * @param definition the gun definition; must not be {@code null}
+     * @return a registration handle; {@code unregister()} removes the
+     *         definition and advances the generation, repeated calls are
+     *         no-ops
      */
-    public static void registerGun(ResourceLocation gunId, GunDefinition definition) {
+    public static RegistrationHandle registerGun(ResourceLocation gunId, GunDefinition definition) {
         Objects.requireNonNull(gunId, "gunId");
         Objects.requireNonNull(definition, "definition");
-        JAVA_API_GUNS.put(gunId, definition);
+        RegistrationHandle handle = DefinitionResolver.registerJavaApi(KIND, gunId, definition);
         RegistrationCoordinator.markJavaApiRegistered(ModularShootRegistries.GUNS_KEY, gunId);
+        return handle;
     }
 
     /**
      * Returns an unmodifiable snapshot of all gun definitions registered
      * via the Java API.
      *
-     * <p>This is a read-only view of the internal Java-API store; it does
-     * <strong>not</strong> include datapack-registered entries. Intended for
-     * testing and for internal framework logic that needs to distinguish
-     * Java-API entries from datapack entries.</p>
+     * <p>This is a read-only view of the Java API source; it does
+     * <strong>not</strong> include provider or datapack entries.</p>
      *
      * @return an unmodifiable map of Java-API-registered gun ids to
      *         definitions; empty when no guns have been registered via the
      *         Java API
      */
     public static Map<ResourceLocation, GunDefinition> getJavaApiRegisteredGuns() {
-        return Collections.unmodifiableMap(JAVA_API_GUNS);
+        return DefinitionResolver.getJavaApiDefinitions(KIND);
     }
 
     /**
-     * Registers a dynamic gun definition provider.
+     * Registers a gun definition provider.
      *
-     * <p>The provider is queried by {@link #getGun} in registration order,
-     * after the Java API map and before the datapack registry (改进①
-     * 动态定义来源). Return empty from the provider to fall through to the
-     * next source. Registration is process-wide and survives
-     * {@code /reload} (same semantics as {@link #registerGun}).</p>
+     * <p>{@link GunDefinitionProvider#getDefinitions()} is the sole provider
+     * contract: its definitions are copied now and re-read only by
+     * {@code RegistrationHandle.refresh()}. Providers are enumerable, part of
+     * the {@code PROVIDER} source and take part in conflict reporting;
+     * Java-API definitions always win, and among providers the one registered
+     * last wins. Registration is process-wide and survives {@code /reload}.
+     * There is no query-time definition provider mode.</p>
      *
      * @param provider the provider to register; must not be {@code null}
+     * @return a registration handle; {@code unregister()} removes the
+     *         provider and advances the generation, {@code refresh()}
+     *         re-reads the provider's snapshot
      */
-    public static void registerGunDefinitionProvider(GunDefinitionProvider provider) {
+    public static RegistrationHandle registerGunDefinitionProvider(GunDefinitionProvider provider) {
         Objects.requireNonNull(provider, "provider");
-        DEFINITION_PROVIDERS.add(provider);
+        return DefinitionResolver.registerProvider(KIND, provider, provider::getDefinitions);
     }
 
     /**
      * Returns an unmodifiable snapshot of all registered gun definition
-     * providers.
+     * providers, in registration order.
      *
      * <p>Read-only view for testing and debugging; the returned list is a
      * snapshot, not a live view.</p>
@@ -191,64 +188,58 @@ public final class GunRegistry {
      *         none have been registered
      */
     public static List<GunDefinitionProvider> getGunDefinitionProviders() {
-        return List.copyOf(DEFINITION_PROVIDERS);
+        return DefinitionResolver.getProviderOrigins(KIND).stream()
+                .filter(GunDefinitionProvider.class::isInstance)
+                .map(GunDefinitionProvider.class::cast)
+                .toList();
     }
 
     // ---- Query methods --------------------------------------------------
 
     /**
      * Looks up a gun definition by id in the {@code modularshoot:guns}
-     * registry.
+     * definition space.
      *
-     * <p>Java-API-registered entries (via {@link #registerGun}) take
-     * priority over datapack entries with the same id (设计文档
-     * §注册冲突与覆盖, line 2289). Dynamic providers registered via
-     * {@link #registerGunDefinitionProvider} are consulted next, before the
-     * datapack registry; the first non-empty provider result wins (改进①
-     * 动态定义来源). When multiple sources match the same id the Java-API
-     * definition wins, then the first non-empty provider result; a provider
-     * result shadows the datapack entry without warning (see class javadoc).</p>
+     * <p>Resolution order is {@code JAVA_API > PROVIDER > DATAPACK}; within
+     * the provider source the provider registered last wins. A provider
+     * definition overrides a datapack entry with the same id and the
+     * override is recorded as a {@code WARN} conflict; it is never silently
+     * shadowed by the datapack entry.</p>
      *
      * @param registryAccess the runtime registry view (from a loaded world)
      * @param gunId          the gun definition id, e.g.
      *                       {@code modularshoot:sniper_rifle}
      * @return the matching {@link GunDefinition}, or {@code Optional.empty()}
-     *         when the registry is absent or the id is not registered
+     *         when the registry is absent and no other source knows the id
      */
     public static Optional<GunDefinition> getGun(RegistryAccess registryAccess, ResourceLocation gunId) {
-        final GunDefinition javaApiGun = JAVA_API_GUNS.get(gunId);
-        if (javaApiGun != null) {
-            return Optional.of(javaApiGun);
-        }
-        for (GunDefinitionProvider provider : DEFINITION_PROVIDERS) {
-            final Optional<GunDefinition> provided = queryProvider(provider, gunId);
-            if (provided.isPresent()) {
-                return provided;
-            }
-        }
-        return LOOKUP_CACHE.get(registryAccess, ModularShootRegistries.GUNS_KEY, gunId);
+        return DefinitionResolver.get(registryAccess, KIND, gunId);
     }
 
     /**
-     * Queries a single provider defensively (改进① 动态定义来源, 容错契约).
+     * Looks up a gun definition together with the source that supplied it.
      *
-     * <p>Providers are third-party integration points: a {@code null} result
-     * is treated as empty (fall through to the next source) and any thrown
-     * exception is caught, logged as a WARN and swallowed — a faulty provider
-     * must not crash the shooting hot path, consistent with the framework's
-     * degradation-first principle (同 {@code DatapackErrorHandler} 降级).</p>
+     * @param registryAccess the runtime registry view (from a loaded world)
+     * @param gunId          the gun definition id
+     * @return the resolved definition with its {@link DefinitionSource}, or
+     *         empty when no source knows the id
      */
-    private static Optional<GunDefinition> queryProvider(
-            GunDefinitionProvider provider, ResourceLocation gunId) {
-        try {
-            Optional<GunDefinition> provided = provider.get(gunId);
-            return provided == null ? Optional.empty() : provided;
-        } catch (Exception e) {
-            ModularShoot.LOGGER.warn(
-                    "Gun definition provider {} threw an exception for {}; falling back to the next source",
-                    provider.getClass().getName(), gunId, e);
-            return Optional.empty();
-        }
+    public static Optional<ResolvedDefinition<GunDefinition>> getGunDefinition(
+            RegistryAccess registryAccess, ResourceLocation gunId) {
+        return DefinitionResolver.resolve(registryAccess, KIND, gunId);
+    }
+
+    /**
+     * Looks up a gun definition from one source only.
+     *
+     * @param registryAccess the runtime registry view
+     * @param gunId          the gun definition id
+     * @param source         the source to read from
+     * @return the definition supplied by that source, or empty
+     */
+    public static Optional<GunDefinition> getGun(
+            RegistryAccess registryAccess, ResourceLocation gunId, DefinitionSource source) {
+        return DefinitionResolver.get(registryAccess, KIND, gunId, source);
     }
 
     /**
@@ -264,32 +255,34 @@ public final class GunRegistry {
     }
 
     /**
-     * Returns every registered gun id in the {@code modularshoot:guns}
-     * registry.
+     * Returns every known gun id: the union of datapack, Java API and
+     * provider ids. When the same id appears in several sources it is
+     * included once.
      *
-     * <p>The returned set is the union of datapack-registered ids and
-     * Java-API-registered ids (via {@link #registerGun}). When the same id
-     * appears in both sources it is included only once (Java-API takes
-     * priority at query time, see {@link #getGun}). Provider-defined ids
-     * (via {@link #registerGunDefinitionProvider}) are <strong>not</strong>
-     * enumerated: they are computed at query time and may not even exist as
-     * stable ids (e.g. {@code player:<uuid>}), so callers such as the
-     * creative tab never see dynamic guns here.</p>
+     * <p>Every registered provider contributes the ids of its current
+     * snapshot; there is no query-time provider mode. Use
+     * {@link #getAllGunIds(RegistryAccess, DefinitionSource)} with
+     * {@link DefinitionSource#PROVIDER} to enumerate only provider ids.</p>
      *
      * @param registryAccess the runtime registry view
      * @return an unmodifiable set of all gun ids; an empty set when the
-     *         registry is absent (e.g. on the main menu) and no Java-API
-     *         entries have been registered
+     *         registry is absent and no other source knows any id
      */
     public static Set<ResourceLocation> getAllGunIds(RegistryAccess registryAccess) {
-        final Set<ResourceLocation> datapackIds =
-                LOOKUP_CACHE.getAllIds(registryAccess, ModularShootRegistries.GUNS_KEY);
-        if (JAVA_API_GUNS.isEmpty()) {
-            return datapackIds;
-        }
-        final Set<ResourceLocation> allIds = new HashSet<>(datapackIds);
-        allIds.addAll(JAVA_API_GUNS.keySet());
-        return Collections.unmodifiableSet(allIds);
+        return DefinitionResolver.getAllIds(registryAccess, KIND);
+    }
+
+    /**
+     * Returns the gun ids contributed by one source only.
+     *
+     * @param registryAccess the runtime registry view (used for
+     *                       {@link DefinitionSource#DATAPACK})
+     * @param source         the source to enumerate
+     * @return an unmodifiable set of ids from that source
+     */
+    public static Set<ResourceLocation> getAllGunIds(
+            RegistryAccess registryAccess, DefinitionSource source) {
+        return DefinitionResolver.getAllIds(registryAccess, KIND, source);
     }
 
     /**
@@ -306,7 +299,7 @@ public final class GunRegistry {
      * {@code ATTRIBUTE_MODIFIERS} to {@code ItemAttributeModifiers.EMPTY};
      * attribute mounting is the declaring side's responsibility. Callers that
      * need item-side modifiers should first query
-     * {@link org.yanbwe.modularshoot.ModularShootAPI#getAttributeMount}.</p>
+     * {@link org.yanbwe.modularshoot.api.ModularShootAPI#getAttributeMount}.</p>
      *
      * <p>When the definition cannot be resolved (e.g. the id is not yet
      * registered in the supplied registry view), the stack is created with
@@ -344,7 +337,7 @@ public final class GunRegistry {
      * {@code ATTRIBUTE_MODIFIERS} component; the caller must then call
      * {@link AttributeModifierService#refreshModifiers} later. Callers that
      * need item-side modifiers should first query
-     * {@link org.yanbwe.modularshoot.ModularShootAPI#getAttributeMount}.</p>
+     * {@link org.yanbwe.modularshoot.api.ModularShootAPI#getAttributeMount}.</p>
      *
      * @param gunId          the gun definition id to bind to the stack
      * @param instanceUuid   the per-stack instance uuid
@@ -385,7 +378,7 @@ public final class GunRegistry {
      *       {@link AttributeModifierService#applyModifiers}) afterwards with
      *       a valid {@link RegistryAccess}.</li>
      * </ul>
-     * Failing to do so yields a gun with zero stats (设计文档 §组件刷新时机).</p>
+     * Failing to do so yields a gun with zero stats.
      *
      * @param gunId the gun definition id to bind to the stack
      * @return a new {@link ItemStack} with {@code gun_data} set but
@@ -434,7 +427,7 @@ public final class GunRegistry {
 
     /**
      * Lazily attaches a fresh {@link GunData} to a stack that is recognized
-     * as a gun by the binding channel (设计规格 物品绑定系统 §5.2).
+     * as a gun by the binding channel.
      *
      * <p>Bound guns (items whose id is mapped to a gun via the
      * {@code modularshoot:gun_items} binding table) enter the world without a
@@ -447,7 +440,7 @@ public final class GunRegistry {
      *   <li>the stack is empty &mdash; returned untouched (a
      *       {@code gun_data} component must never be attached to an empty
      *       stack);</li>
-     *   <li>{@link ModularShootAPI#resolveGunId} returns empty for the stack
+     *   <li>{@link org.yanbwe.modularshoot.api.ModularShootAPI#resolveGunId} returns empty for the stack
      *       (not a gun via either channel) &mdash; returned untouched;</li>
      *   <li>the stack already carries {@code gun_data} &mdash; idempotent:
      *       the existing component (uuid, plugins, version) is left exactly
@@ -471,7 +464,7 @@ public final class GunRegistry {
      *
      * <p><strong>Server-only.</strong> The primary call path is the server-side
      * tick channel ({@link org.yanbwe.modularshoot.registry.binding.BoundGunAttachHandler},
-     * 设计规格 物品绑定系统 §5.3); the client has no such path and must never
+     *); the client has no such path and must never
      * attach components on its own &mdash; it always receives them via item
      * sync.</p>
      *
@@ -500,7 +493,7 @@ public final class GunRegistry {
         // 附加后立即按枪械定义挂载属性修饰符（与 createGunStack 一致）：item mount
         // 写入 ATTRIBUTE_MODIFIERS，player mount 写 EMPTY 并将挂载责任交给声明方。
         // item mount 若缺失该组件则 fire_rate=0 无法射击、属性栏全 0
-        // （设计规格 §5.2 附加后同构）。
+        
         getGun(access, gunId.get()).ifPresent(def ->
                 AttributeModifierService.applyModifiers(stack, def, access));
     }

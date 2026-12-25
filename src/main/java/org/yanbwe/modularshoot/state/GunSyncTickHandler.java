@@ -19,8 +19,7 @@ import org.yanbwe.modularshoot.network.GunSyncService;
 import org.yanbwe.modularshoot.util.GunRecognition;
 
 /**
- * Server-side tick handler that flushes throttled per-gun state syncs
- * (设计文档 §同步节流策略, lines 1843-1851, and §触发时机, lines 2043-2048).
+ * Server-side tick handler that flushes throttled per-gun state syncs.
  *
  * <p>Listens to {@link LevelTickEvent.Post} on the game bus. After each server
  * level finishes its tick work, the handler iterates every online player in
@@ -123,7 +122,7 @@ public final class GunSyncTickHandler {
             return;
         }
         // Reuse GunSyncService's state-diff packet builder + sender to stay DRY.
-        // syncStateToPlayer sends only the changed state keys (阶段 2 / 任务 2.3),
+        // syncStateToPlayer sends only the changed state keys,
         // not the full plugin list + NBT state, since per-gun state writes leave
         // the plugin structure unchanged.
         GunSyncService.syncStateToPlayer(player);

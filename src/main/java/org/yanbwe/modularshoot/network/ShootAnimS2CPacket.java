@@ -10,7 +10,7 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.ResourceLocation;
 
 /**
- * Server-to-client shoot animation synchronization packet (设计文档 §第三人称射击动画实现).
+ * Server-to-client shoot animation synchronization packet.
  *
  * <p>Sent by the server to nearby clients whenever a player fires a shot or
  * transitions out of the firing state. Receiving clients update their

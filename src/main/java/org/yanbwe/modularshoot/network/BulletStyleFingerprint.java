@@ -7,16 +7,16 @@ import org.yanbwe.modularshoot.network.BulletS2CPacket.FullBulletEntry.LayerEntr
  * Stable fingerprint for the "flight-invariant" bullet <em>visual</em> style
  * payload ({@link BulletStyleData}), used by
  * {@link BulletStyleContentAddresser} to decide whether a changed style must
- * be re-sent over the wire (阶段 2 / 任务 2.3).
+ * be re-sent over the wire.
  *
  * <p>The fingerprint is a deterministic, content-derived string over every
  * <em>visual</em> field of the style payload. The per-bullet
- * stats/traits/gun-id snapshot is deliberately excluded (审查 E5): it travels
+ * stats/traits/gun-id snapshot is deliberately excluded: it travels
  * inline on {@link BulletS2CPacket.FullBulletEntry#snapshot()} because
  * variant pools and third-party effects legitimately vary stats between
  * bullets sharing one visual style — hashing it used to degenerate content
  * addressing into a per-bullet full-payload re-send. The per-bullet
- * <em>shooter</em> is likewise excluded (审查修复: 跨玩家共享): it is a
+ * <em>shooter</em> is likewise excluded (跨玩家共享): it is a
  * per-bullet dynamic identity carried inline by
  * {@link BulletS2CPacket.FullBulletEntry#shooterEntityId()}, not a property
  * of the shared style. Two bullets with identical visual content produce

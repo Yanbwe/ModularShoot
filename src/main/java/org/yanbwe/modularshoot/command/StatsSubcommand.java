@@ -13,7 +13,7 @@ import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.ai.attributes.Attribute;
 import net.minecraft.world.item.ItemStack;
-import org.yanbwe.modularshoot.ModularShootAPI;
+import org.yanbwe.modularshoot.api.ModularShootAPI;
 import org.yanbwe.modularshoot.attribute.AttributeResolver;
 import org.yanbwe.modularshoot.attribute.ModularShootAttributes;
 
@@ -25,7 +25,7 @@ import org.yanbwe.modularshoot.attribute.ModularShootAttributes;
  * {@code binds} field of each {@code attribute_meta} entry
  * ({@link AttributeResolver#readFinalValue}); a missing bind degrades to
  * {@code 0.0}. When the main hand does not hold a gun a notice is sent and
- * the command exits cleanly without crashing (设计文档 §调试命令).</p>
+ * the command exits cleanly without crashing.</p>
  */
 public final class StatsSubcommand {
 

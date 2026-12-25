@@ -6,6 +6,7 @@ import java.util.Optional;
 import java.util.UUID;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
@@ -13,6 +14,8 @@ import net.minecraft.world.level.Level;
 import org.jetbrains.annotations.Nullable;
 import org.yanbwe.modularshoot.component.GunData;
 import org.yanbwe.modularshoot.component.ModularShootDataComponents;
+import org.yanbwe.modularshoot.api.ApiErrorCode;
+import org.yanbwe.modularshoot.api.ApiResult;
 
 /**
  * Type-safe read/write view over the per-gun state payload stored on a
@@ -24,20 +27,17 @@ import org.yanbwe.modularshoot.component.ModularShootDataComponents;
  * {@link #hasState} and {@link #clearState}. All accessors are keyed by
  * state id ({@link ResourceLocation}).</p>
  *
- * <p><strong>Error handling</strong> — every accessor degrades gracefully
- * and never throws (设计文档 §错误处理):
- * <ul>
- *   <li>Unregistered state id → returns the type's zero value (get) or
- *       skips the write (set), plus one rate-limited {@code WARN} via
- *       {@link StateWarnLogger#warnUnregistered}.</li>
- *   <li>Registered with a non-{@link StateDomain#GUN} domain → zero value /
- *       skipped write, plus {@link StateWarnLogger#warnDomainMismatch}.</li>
- *   <li>Registered with a value type that does not match the accessor (e.g.
- *       registered as {@code int} but read via {@link #getDouble}) → zero
- *       value / skipped write, plus
- *       {@link StateWarnLogger#warnTypeMismatch}.</li>
- * </ul>
- * </p>
+ * <p><strong>Error handling</strong> — getters remain total and return the
+ * type's zero value for an unregistered id, a non-{@link StateDomain#GUN}
+ * domain, a mismatched accessor or missing gun data, emitting one
+ * rate-limited {@code WARN} through {@link StateWarnLogger}. Typed writes and
+ * {@link #clearState} return an {@link ApiResult}: a rejected operation leaves
+ * the gun data unchanged and reports {@link ApiErrorCode#READ_ONLY},
+ * {@link ApiErrorCode#STATE_NOT_REGISTERED},
+ * {@link ApiErrorCode#WRONG_DOMAIN}, {@link ApiErrorCode#TYPE_MISMATCH},
+ * {@link ApiErrorCode#INVALID_VALUE} or
+ * {@link ApiErrorCode#MISSING_GUN_DATA} with a localizable message. Same-value
+ * writes and clearing an absent key return success without writing.</p>
  *
  * <p>The zero values are: {@code int→0}, {@code long→0L},
  * {@code double→0.0}, {@code float→0.0f}, {@code boolean→false},
@@ -55,7 +55,7 @@ import org.yanbwe.modularshoot.component.ModularShootDataComponents;
  * @see StateRegistry
  * @see GunData
  */
-public final class GunState {
+public final class GunState implements org.yanbwe.modularshoot.api.GunState {
     private final @Nullable ItemStack gunStack;
     private final @Nullable CompoundTag stateOverride;
     private final RegistryAccess registryAccess;
@@ -68,7 +68,7 @@ public final class GunState {
      * synthesised {@link GunData} is immutable (it only wraps the same state
      * tag), so it can be created once and reused on every access. Caching it
      * turns {@link #currentGunData()} into a zero-allocation getter instead of
-     * allocating a fresh record per call (审查优化 P: 只读视图不重复分配).</p>
+     * allocating a fresh record per call.</p>
      *
      * <p><strong>防御性说明</strong> — the {@link GunState} read-only view is
      * immutable: {@code stateOverride} is {@code final} and never reassigned,
@@ -96,7 +96,7 @@ public final class GunState {
 
     /**
      * Creates a {@link GunState} view over the given gun stack, deriving the
-     * {@link RegistryAccess} from the supplied player (设计文档 §读写 API).
+     * {@link RegistryAccess} from the supplied player.
      *
      * @param gunStack the {@code modularshoot:gun} item stack to read/write
      * @param player   the player context used to resolve the runtime registry
@@ -109,7 +109,7 @@ public final class GunState {
 
     /**
      * Creates a {@link GunState} view over the given gun stack, deriving the
-     * {@link RegistryAccess} from the supplied level (设计文档 §读写 API).
+     * {@link RegistryAccess} from the supplied level.
      *
      * @param gunStack the {@code modularshoot:gun} item stack to read/write
      * @param level    the level used to resolve the runtime registry
@@ -126,8 +126,7 @@ public final class GunState {
      *
      * <p>Package-private: external callers should prefer
      * {@link #of(ItemStack, Player)} or {@link #of(ItemStack, Level)} which
-     * derive the registry view from a readily available context (设计文档
-     * §读写 API — 无 RegistryAccess 参数). This overload is retained for
+     * derive the registry view from a readily available context. This overload is retained for
      * internal state-package classes that already hold a
      * {@link RegistryAccess}.</p>
      *
@@ -147,8 +146,10 @@ public final class GunState {
      * state from
      * {@link org.yanbwe.modularshoot.client.ClientGunDataStore#getState()}
      * rather than the local {@code GunData} component. All mutator
-     * operations ({@link #setInt}, {@link #clearState}, etc.) are silent
-     * no-ops on this view because there is no backing stack to write to.</p>
+     * operations ({@link #setInt}, {@link #clearState}, etc.) return a
+     * failed {@link ApiResult} with {@link ApiErrorCode#READ_ONLY} on this
+     * view because there is no backing stack to write to; the supplied tag
+     * is never modified.</p>
      *
      * @param state          the per-gun state compound tag to read from
      * @param registryAccess the runtime registry view (from a loaded world)
@@ -260,8 +261,9 @@ public final class GunState {
      * @param stateId the state id to write
      * @param value   the value to write
      */
-    public void setInt(ResourceLocation stateId, int value) {
-        setTypedValue(stateId, StateValueType.INT, value);
+    @Override
+    public ApiResult<Void> setInt(ResourceLocation stateId, int value) {
+        return setTypedValue(stateId, StateValueType.INT, value);
     }
 
     /**
@@ -270,8 +272,9 @@ public final class GunState {
      * @param stateId the state id to write
      * @param value   the value to write
      */
-    public void setLong(ResourceLocation stateId, long value) {
-        setTypedValue(stateId, StateValueType.LONG, value);
+    @Override
+    public ApiResult<Void> setLong(ResourceLocation stateId, long value) {
+        return setTypedValue(stateId, StateValueType.LONG, value);
     }
 
     /**
@@ -280,8 +283,9 @@ public final class GunState {
      * @param stateId the state id to write
      * @param value   the value to write
      */
-    public void setDouble(ResourceLocation stateId, double value) {
-        setTypedValue(stateId, StateValueType.DOUBLE, value);
+    @Override
+    public ApiResult<Void> setDouble(ResourceLocation stateId, double value) {
+        return setTypedValue(stateId, StateValueType.DOUBLE, value);
     }
 
     /**
@@ -290,8 +294,9 @@ public final class GunState {
      * @param stateId the state id to write
      * @param value   the value to write
      */
-    public void setFloat(ResourceLocation stateId, float value) {
-        setTypedValue(stateId, StateValueType.FLOAT, value);
+    @Override
+    public ApiResult<Void> setFloat(ResourceLocation stateId, float value) {
+        return setTypedValue(stateId, StateValueType.FLOAT, value);
     }
 
     /**
@@ -300,19 +305,21 @@ public final class GunState {
      * @param stateId the state id to write
      * @param value   the value to write
      */
-    public void setBoolean(ResourceLocation stateId, boolean value) {
-        setTypedValue(stateId, StateValueType.BOOLEAN, value);
+    @Override
+    public ApiResult<Void> setBoolean(ResourceLocation stateId, boolean value) {
+        return setTypedValue(stateId, StateValueType.BOOLEAN, value);
     }
 
     /**
      * Writes a {@code String}-typed state. A {@code null} value is treated
-     * as the zero value {@code ""} so that no exception escapes.
+     * as the zero value {@code ""}.
      *
      * @param stateId the state id to write
      * @param value   the value to write; {@code null} is coerced to {@code ""}
      */
-    public void setString(ResourceLocation stateId, @Nullable String value) {
-        setTypedValue(stateId, StateValueType.STRING, value == null ? "" : value);
+    @Override
+    public ApiResult<Void> setString(ResourceLocation stateId, @Nullable String value) {
+        return setTypedValue(stateId, StateValueType.STRING, value == null ? "" : value);
     }
 
     /**
@@ -322,8 +329,9 @@ public final class GunState {
      * @param stateId the state id to write
      * @param value   the value to write; {@code null} is allowed
      */
-    public void setUuid(ResourceLocation stateId, @Nullable UUID value) {
-        setTypedValue(stateId, StateValueType.UUID, value);
+    @Override
+    public ApiResult<Void> setUuid(ResourceLocation stateId, @Nullable UUID value) {
+        return setTypedValue(stateId, StateValueType.UUID, value);
     }
 
     // ------------------------------------------------------------------
@@ -362,34 +370,58 @@ public final class GunState {
      * Removes a state key from this gun, restoring it to its default value
      * on the next read.
      *
-     * <p>No registry validation is performed because removal does not need
-     * to know the value type. When the stack carries no {@link GunData} or
-     * the key is absent, this is a no-op.</p>
+     * <p>The id must be registered in the {@link StateDomain#GUN} domain and
+     * the view must be writable; otherwise the call fails with
+     * {@link ApiErrorCode#READ_ONLY},
+     * {@link ApiErrorCode#STATE_NOT_REGISTERED} or
+     * {@link ApiErrorCode#WRONG_DOMAIN} and leaves the data unchanged. A
+     * writable stack without {@link GunData} fails with
+     * {@link ApiErrorCode#MISSING_GUN_DATA}. The registered value type is not
+     * checked because removal is type-agnostic. Clearing an absent key is a
+     * successful no-op.</p>
      *
      * @param stateId the state id to remove
+     * @return the clear result; failures carry a code and leave data unchanged
      */
-    public void clearState(ResourceLocation stateId) {
+    @Override
+    public ApiResult<Void> clearState(ResourceLocation stateId) {
+        Objects.requireNonNull(stateId, "stateId");
         if (stateOverride != null) {
             // Read-only view (from ClientGunDataStore): writes are not supported.
-            return;
+            return ApiResult.failure(ApiErrorCode.READ_ONLY,
+                    Component.translatable("modularshoot.api.error.read_only"));
+        }
+        final Optional<StateDefinition> opt = StateRegistry.getState(registryAccess, stateId);
+        if (opt.isEmpty()) {
+            StateWarnLogger.warnUnregistered(stateId);
+            return ApiResult.failure(ApiErrorCode.STATE_NOT_REGISTERED,
+                    Component.translatable("modularshoot.api.error.state_not_registered", stateId.toString()));
+        }
+        final StateDefinition def = opt.get();
+        if (def.domain() != StateDomain.GUN) {
+            StateWarnLogger.warnDomainMismatch(stateId, StateDomain.GUN, def.domain());
+            return ApiResult.failure(ApiErrorCode.WRONG_DOMAIN,
+                    Component.translatable("modularshoot.api.error.wrong_domain", stateId.toString()));
         }
         final GunData gunData = currentGunData();
         if (gunData == null) {
-            return;
+            return ApiResult.failure(ApiErrorCode.MISSING_GUN_DATA,
+                    Component.translatable("modularshoot.api.error.missing_gun_data"));
         }
-        // 键不存在 → 无变化，跳过拷贝与组件 set（审查优化 P2 同款短路）。
+        // 键不存在 → 无变化，跳过拷贝与组件 set。
         if (!gunData.state().contains(stateId.toString())) {
-            return;
+            return ApiResult.success();
         }
         final GunData newData = gunData.clearStateValue(stateId);
         gunStack.set(ModularShootDataComponents.GUN_DATA.get(), newData);
         // Flag the gun for a throttled state sync, mirroring setTypedValue
-        // (审查 R8): without this the client keeps the stale cleared value
+        // without this the client keeps the stale cleared value
         // until the next critical-moment sync.
         final UUID gunInstanceUuid = gunData.gunInstanceUuid();
         if (gunInstanceUuid != null) {
             GunSyncThrottleManager.getInstance().markDirty(gunInstanceUuid);
         }
+        return ApiResult.success();
     }
 
     // ------------------------------------------------------------------
@@ -402,8 +434,9 @@ public final class GunState {
      * {@link StateValueType}.
      *
      * <p>On any mismatch a single rate-limited {@code WARN} is emitted via
-     * {@link StateWarnLogger} and {@code null} is returned so the caller can
-     * short-circuit to a zero value or skipped write.</p>
+     * {@link StateWarnLogger} and {@code null} is returned so the getter can
+     * substitute its zero value. Typed writes use result-returning validation
+     * so the exact {@link ApiErrorCode} is preserved.</p>
      *
      * @param stateId      the state id to validate
      * @param requestedType the {@link StateValueType} the accessor expects
@@ -468,56 +501,76 @@ public final class GunState {
      * Validates and writes a state value, persisting the updated
      * {@link GunData} back onto the stack.
      *
-     * <p>Validation failures and missing {@link GunData} skip the write. The
-     * {@link GunData#withStateValue} call is guarded so that no
-     * {@link IllegalArgumentException} can escape even on an unexpected
-     * type mismatch. The post-write throttle flag is raised outside the
-     * guard and is null-checked against {@code gunInstanceUuid} so a
-     * malformed stack never causes an {@link NullPointerException} to
-     * escape the accessor (W27 fix).</p>
+     * <p>Validation failures and missing {@link GunData} return a failed
+     * {@link ApiResult} without modifying the stack. An unexpected codec
+     * rejection is converted to {@link ApiErrorCode#INVALID_VALUE} and logged.
+     * The post-write throttle flag is null-checked against
+     * {@code gunInstanceUuid} so a malformed stack never causes an
+     * {@link NullPointerException}.</p>
      *
      * @param stateId      the state id to write
      * @param requestedType the declared type the accessor expects
      * @param value        the value to write; {@code null} is only valid for UUID
+     * @return the write result with a code and message on failure
      */
-    private void setTypedValue(ResourceLocation stateId, StateValueType requestedType, @Nullable Object value) {
+    @Override
+    public ApiResult<Void> setTypedValue(ResourceLocation stateId, StateValueType requestedType, @Nullable Object value) {
+        Objects.requireNonNull(stateId, "stateId");
+        Objects.requireNonNull(requestedType, "requestedType");
         if (stateOverride != null) {
-            // Read-only view (from ClientGunDataStore): writes are not supported.
-            return;
+            return ApiResult.failure(ApiErrorCode.READ_ONLY,
+                    Component.translatable("modularshoot.api.error.read_only"));
         }
-        final StateDefinition def = validateState(stateId, requestedType);
-        if (def == null) {
-            return;
+        final Optional<StateDefinition> opt = StateRegistry.getState(registryAccess, stateId);
+        if (opt.isEmpty()) {
+            StateWarnLogger.warnUnregistered(stateId);
+            return ApiResult.failure(ApiErrorCode.STATE_NOT_REGISTERED,
+                    Component.translatable("modularshoot.api.error.state_not_registered", stateId.toString()));
+        }
+        final StateDefinition def = opt.get();
+        if (def.domain() != StateDomain.GUN) {
+            StateWarnLogger.warnDomainMismatch(stateId, StateDomain.GUN, def.domain());
+            return ApiResult.failure(ApiErrorCode.WRONG_DOMAIN,
+                    Component.translatable("modularshoot.api.error.wrong_domain", stateId.toString()));
+        }
+        if (def.valueType() != requestedType) {
+            StateWarnLogger.warnTypeMismatch(stateId, def.valueType(), javaClassOf(requestedType));
+            return ApiResult.failure(ApiErrorCode.TYPE_MISMATCH,
+                    Component.translatable("modularshoot.api.error.type_mismatch", stateId.toString()));
+        }
+        if (!StateValueCodecs.isTypeMatch(requestedType, value)) {
+            StateWarnLogger.warnTypeMismatch(stateId, requestedType, value == null ? null : value.getClass());
+            return ApiResult.failure(ApiErrorCode.INVALID_VALUE,
+                    Component.translatable("modularshoot.api.error.invalid_value", stateId.toString()));
         }
         final GunData gunData = currentGunData();
         if (gunData == null) {
-            return;
+            return ApiResult.failure(ApiErrorCode.MISSING_GUN_DATA,
+                    Component.translatable("modularshoot.api.error.missing_gun_data"));
         }
-        // 值未变化 → 跳过整次写路径（NBT 深拷贝 + 组件 set + 原版整栈同步 +
-        // 节流标记）。高频写入（heat 累积等）若每 tick 写相同值，此检查将其
-        // 降为零成本；值确实变化时才走完整写路径（审查优化 P2）。
         final Object previous = gunData.getStateValue(stateId, registryAccess);
         if (Objects.equals(previous, value)) {
-            return;
+            return ApiResult.success();
         }
         try {
             final GunData newData = gunData.withStateValue(stateId, value, registryAccess);
             gunStack.set(ModularShootDataComponents.GUN_DATA.get(), newData);
         } catch (IllegalArgumentException ex) {
-            StateWarnLogger.warnTypeMismatch(stateId, def.valueType(), value == null ? null : value.getClass());
-            return;
+            StateWarnLogger.warnTypeMismatch(stateId, requestedType, value == null ? null : value.getClass());
+            return ApiResult.failure(ApiErrorCode.INVALID_VALUE,
+                    Component.translatable("modularshoot.api.error.invalid_value", stateId.toString()));
         }
-        // Flag the gun for a throttled state sync (设计文档 §同步节流策略).
-        // The next GunSyncTickHandler tick flushes the change to the client,
-        // subject to the 2-tick throttle interval. Critical-moment syncs
-        // (main-hand switch, plugin install/uninstall, login) bypass this
-        // throttle and are handled directly by GunSyncService.
-        // Guarded against null gunInstanceUuid so a malformed stack never
-        // causes an NPE to escape the accessor (W27 fix).
         final UUID gunInstanceUuid = gunData.gunInstanceUuid();
         if (gunInstanceUuid != null) {
             GunSyncThrottleManager.getInstance().markDirty(gunInstanceUuid);
         }
+        return ApiResult.success();
+    }
+
+    @Override
+    public long revision() {
+        GunData data = currentGunData();
+        return data == null ? 0L : data.revision();
     }
 
     /**
@@ -536,7 +589,7 @@ public final class GunState {
      * to {@link #of(CompoundTag, RegistryAccess)} at construction; the view
      * holds that reference for its lifetime. Across a store replacement the
      * caller must rebuild the view — reusing the old view returns the original
-     * (stale) tag (3.1 审查 Medium 2).</p>
+     * (stale) tag (3.1).</p>
      *
      * @return the current {@link GunData}, or {@code null}
      */

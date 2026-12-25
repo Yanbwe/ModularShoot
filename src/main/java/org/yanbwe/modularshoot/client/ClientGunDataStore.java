@@ -23,8 +23,7 @@ import org.yanbwe.modularshoot.network.GunSyncS2CPacket.PluginSyncEntry;
 
 /**
  * Client-side singleton store for the most recent {@link GunSyncS2CPacket}
- * snapshot of the local player's main-hand gun (设计文档 §GunSyncS2CPacket
- * 客户端用途, lines 2054-2056).
+ * snapshot of the local player's main-hand gun.
  *
  * <p>Holds the authoritative server-pushed plugin list, modifier version and
  * per-gun state so that client-side consumers — the plugin overlay compositor
@@ -80,7 +79,7 @@ public final class ClientGunDataStore {
     /**
      * Stores the authoritative gun-data snapshot pushed by the server.
      *
-     * <p>Two modes are supported (阶段 2 / 任务 2.3):</p>
+     * <p>Two modes are supported:</p>
      * <ul>
      *   <li>Full structural sync ({@code statePatch == false}) &mdash; the
      *       plugin list, modifier version and full state map are replaced
@@ -101,7 +100,7 @@ public final class ClientGunDataStore {
      */
     public void handleSync(GunSyncS2CPacket packet) {
         if (packet.statePatch()) {
-            // Baseline guard (审查修复): a state patch is a diff against the
+            // Baseline guard: a state patch is a diff against the
             // previously-synced full state. If no full structural sync has been
             // received yet, merging the patch onto an empty state would produce
             // an incomplete baseline. Ignore the patch and wait for the next
@@ -164,7 +163,7 @@ public final class ClientGunDataStore {
      * <p>Consumers use this to reject snapshots that no longer match the
      * item being rendered — after a main-hand switch the store may still
      * hold the previous gun's snapshot for a few ticks until the server's
-     * new sync arrives (描边污染修复).</p>
+     * new sync arrives.</p>
      *
      * @return the synced gun's instance uuid, or {@code null} when no sync
      *         has been received
@@ -179,7 +178,7 @@ public final class ClientGunDataStore {
      * <p>The slot is the reliable half of the ownership marker: copied gun
      * stacks share their {@code gunInstanceUuid}, so only the slot can tell
      * two copies apart. Consumers accept the snapshot only when this equals
-     * the player's current {@code selected} slot (描边污染修复).</p>
+     * the player's current {@code selected} slot.</p>
      *
      * @return the synced gun's hotbar slot, or {@code -1} when no sync has
      *         been received
@@ -207,7 +206,7 @@ public final class ClientGunDataStore {
      *
      * <p>Also drops the {@link TooltipVersion} tracked-stream references that
      * key against this store's state payload, so a previous session / gun's
-     * payload references are not retained across sessions (阶段 7 / 任务 7.1).</p>
+     * payload references are not retained across sessions.</p>
      */
     public void clear() {
         this.installedPlugins = List.of();
@@ -239,7 +238,7 @@ public final class ClientGunDataStore {
      * {@code gunInstanceUuid}: the slot catches hotbar switches between
      * copied guns that share the same uuid (the uuid comparison alone would
      * miss those), the uuid catches replacing the item in the same slot
-     * (描边污染修复). Only the local player's main hand is checked; remote
+     *. Only the local player's main hand is checked; remote
      * players are ignored via an {@code instanceof LocalPlayer} guard. The
      * check is skipped entirely when the store is already empty
      * ({@link #hasSyncData()} is {@code false}) to avoid per-tick work.</p>

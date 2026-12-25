@@ -3,8 +3,7 @@ package org.yanbwe.modularshoot.client.render;
 import org.yanbwe.modularshoot.network.ShootAnimSyncService;
 
 /**
- * Pure per-shot recoil-kick curve for the first-person gun render
- * (设计文档 §第一人称射击后坐).
+ * Pure per-shot recoil-kick curve for the first-person gun render.
  *
  * <p>When a shot fires, the held gun visibly <em>kicks</em>: it pushes back
  * into the screen and its muzzle rises, then settles within a few ticks.
@@ -12,7 +11,7 @@ import org.yanbwe.modularshoot.network.ShootAnimSyncService;
  * timer — the same {@code shootAnimTimer} that drives the third-person arm
  * recoil pose and the {@code per_shot} shoot-texture mode — so all three
  * feedback channels pulse with the exact same cadence on every accepted
- * shot (设计文档 §与射击节奏的一致性).</p>
+ * shot.</p>
  *
  * <p><b>Curve:</b> {@code t = clamp(timer / SHOOT_ANIM_PEAK, 0, 1)} is
  * passed through {@code kick = t * t}. The shot tick resets the timer to the
@@ -30,14 +29,12 @@ import org.yanbwe.modularshoot.network.ShootAnimSyncService;
  * left-right horizontal axis, muzzle rise toward the viewer) — see
  * {@link GunItemRenderer} for the application site.</p>
  *
- * <p><b>0.1.5 review fix:</b> the original mapping translated along +X and
- * rotated around +Z, which in the camera frame pressed the muzzle
- * <em>down</em> (the gun tipped away from the viewer); the axes were
- * corrected to the -Z translation / +X rotation above after in-game
- * testing confirmed the intended "push back + muzzle up" feel.</p>
+ * <p>In the camera frame, translating along -Z pushes the muzzle back into
+ * the screen and rotating around +X raises it toward the viewer, giving
+ * the intended "push back + muzzle up" feel.</p>
  *
  * <p>The mapping is a pure mathematical curve — no Minecraft state — so it
- * is unit-tested directly (设计文档 §渲染流程). This class is not
+ * is unit-tested directly. This class is not
  * instantiable.</p>
  *
  * @see GunItemRenderer

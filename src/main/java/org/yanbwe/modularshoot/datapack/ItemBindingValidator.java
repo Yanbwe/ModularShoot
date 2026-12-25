@@ -11,17 +11,16 @@ import java.util.stream.Collectors;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
+import org.yanbwe.modularshoot.registry.DefinitionResolver;
 import org.yanbwe.modularshoot.registry.ModularShootRegistries;
 import org.yanbwe.modularshoot.registry.binding.GunItemBinding;
 import org.yanbwe.modularshoot.registry.binding.GunItemBindingRegistry;
 import org.yanbwe.modularshoot.registry.binding.PluginItemBinding;
 import org.yanbwe.modularshoot.registry.binding.PluginItemBindingRegistry;
-import org.yanbwe.modularshoot.registry.gun.GunRegistry;
 
 /**
  * Post-reload validator for the item binding tables
- * ({@code modularshoot:gun_items} / {@code modularshoot:plugin_items})
- * (设计规格 物品绑定系统 §3.2).
+ * ({@code modularshoot:gun_items} / {@code modularshoot:plugin_items}).
  *
  * <p>A binding entry references two external ids: the bound item id (a
  * vanilla {@code ITEM} registry entry) and the binding target (a
@@ -44,7 +43,7 @@ import org.yanbwe.modularshoot.registry.gun.GunRegistry;
  *       the duplicate-binding rule ("同一物品 ID 出现多个绑定 → WARN +
  *       字典序最小键胜出") is unit-testable without a
  *       {@link RegistryAccess}.</li>
- *   <li>Java-API bindings (设计规格 物品绑定系统 §3.2) take priority over
+ *   <li>Java-API bindings  take priority over
  *       datapack bindings for the same item id (注册表服务语义): a datapack
  *       entry shadowed by a Java-API binding is flagged with a
  *       {@code WARN}.</li>
@@ -61,8 +60,7 @@ public final class ItemBindingValidator {
     }
 
     /**
-     * Validates every {@code gun_items} binding entry (设计规格 物品绑定系统
-     * §3.2).
+     * Validates every {@code gun_items} binding entry.
      *
      * <p>Checks performed (all emit {@code WARN} via
      * {@link DatapackErrorHandler#logReferenceWarning}):</p>
@@ -70,19 +68,17 @@ public final class ItemBindingValidator {
      *   <li>{@code item} exists in the vanilla {@code ITEM} registry
      *       (绑定物品不存在时条目保留但运行时绑定不生效)</li>
      *   <li>{@code gun} exists in the known gun id set — the union of the
-     *       {@code guns} table keys and the Java-API-registered gun ids
-     *       ({@link GunRegistry#getJavaApiRegisteredGuns()}); provider-defined
-     *       ids ({@link GunRegistry#registerGunDefinitionProvider}) are
-     *       runtime-generated and not enumerable, so they are not part of the
-     *       set (与 {@link GunRegistry#getAllGunIds} 的 javadoc 一致，审查修复
-     *       M5；枪械定义缺失时自然表现为"无法射击" + 现有缺失定义提示)</li>
+     *       {@code guns} table keys, the Java-API-registered gun ids and the
+     *       ids of snapshot providers
+     *       ({@link DefinitionResolver#getAllIds(DefinitionResolver.Kind, Set)}).
+     *       Query-time providers answer one id at a time and cannot be
+     *       enumerated, so their ids are not part of the set.</li>
      *   <li>a bound item id appears in at most one entry — the entry with the
      *       lexicographically smallest key wins, every other entry for the
      *       same item id warns (同一物品 ID 重复绑定，字典序最小键胜出)</li>
      *   <li>the bound item id is not already bound via the Java API —
      *       when it is, the Java-API binding wins at runtime and this entry
-     *       is shadowed (与 Java API 绑定冲突，Java API 优先，设计规格
-     *       §3.2)</li>
+     *       is shadowed (与 Java API 绑定冲突，Java API 优先)</li>
      * </ul>
      *
      * @param access  the reloaded registry access
@@ -109,28 +105,26 @@ public final class ItemBindingValidator {
         if (entries.isEmpty()) {
             return;  // 注册表缺失时静默
         }
-        // 已知枪械 id = datapack guns 注册表键 ∪ Java API 注册键（审查修复 M5）：
-        // 仅对照 datapack 键集会误报 Java API 注册枪械（运行时绑定实际生效）
-        Set<ResourceLocation> gunKeys = new HashSet<>(
-                shared.keys(ModularShootRegistries.GUNS_KEY));
-        gunKeys.addAll(GunRegistry.getJavaApiRegisteredGuns().keySet());
+        // Known gun ids = datapack keys ∪ Java API ids ∪ snapshot provider ids.
+        Set<ResourceLocation> gunKeys = new HashSet<>(DefinitionResolver.getAllIds(
+                DefinitionResolver.GUNS, shared.keys(ModularShootRegistries.GUNS_KEY)));
         Set<ResourceLocation> javaApiItemIds = GunItemBindingRegistry.getJavaApiBindings()
                 .values().stream().map(GunItemBinding::itemId).collect(Collectors.toSet());
         for (Map.Entry<ResourceLocation, GunItemBinding> entry : entries.entrySet()) {
             ResourceLocation key = entry.getKey();
             GunItemBinding binding = entry.getValue();
             if (!BuiltInRegistries.ITEM.containsKey(binding.itemId())) {
-                DatapackErrorHandler.logReferenceWarning(key,
+                DatapackErrorHandler.logReferenceWarning(key, "/item",
                         "Bound item not found: " + binding.itemId());
             }
             if (javaApiItemIds.contains(binding.itemId())) {
-                DatapackErrorHandler.logReferenceWarning(key,
+                DatapackErrorHandler.logReferenceWarning(key, "/item",
                         "Conflict with Java API binding; Java API takes priority: "
                                 + binding.itemId());
             }
         }
         for (ResourceLocation unknownGunKey : findBindingsWithUnknownGunId(entries, gunKeys)) {
-            DatapackErrorHandler.logReferenceWarning(unknownGunKey,
+            DatapackErrorHandler.logReferenceWarning(unknownGunKey, "/gun",
                     "Bound gun not found: " + entries.get(unknownGunKey).gunId());
         }
         warnDuplicateBindings(entries, GunItemBinding::itemId);
@@ -138,8 +132,8 @@ public final class ItemBindingValidator {
 
     /**
      * Validates every {@code plugin_items} binding entry — fully symmetric to
-     * {@link #validateGunBindings} against the {@code plugins} table
-     * (设计规格 物品绑定系统 §3.2); the Java-API conflict check likewise
+     * {@link #validateGunBindings} against the {@code plugins} table;
+     * the Java-API conflict check likewise
      * mirrors the gun variant.
      *
      * @param access  the reloaded registry access
@@ -167,45 +161,41 @@ public final class ItemBindingValidator {
         if (entries.isEmpty()) {
             return;  // 注册表缺失时静默
         }
-        Set<ResourceLocation> pluginKeys =
-                shared.keys(ModularShootRegistries.PLUGINS_KEY);
+        // Known plugin ids = datapack keys ∪ Java API ids ∪ snapshot provider ids.
+        Set<ResourceLocation> pluginKeys = new HashSet<>(DefinitionResolver.getAllIds(
+                DefinitionResolver.PLUGINS, shared.keys(ModularShootRegistries.PLUGINS_KEY)));
         Set<ResourceLocation> javaApiItemIds = PluginItemBindingRegistry.getJavaApiBindings()
                 .values().stream().map(PluginItemBinding::itemId).collect(Collectors.toSet());
         for (Map.Entry<ResourceLocation, PluginItemBinding> entry : entries.entrySet()) {
             ResourceLocation key = entry.getKey();
             PluginItemBinding binding = entry.getValue();
             if (!BuiltInRegistries.ITEM.containsKey(binding.itemId())) {
-                DatapackErrorHandler.logReferenceWarning(key,
+                DatapackErrorHandler.logReferenceWarning(key, "/item",
                         "Bound item not found: " + binding.itemId());
             }
             if (javaApiItemIds.contains(binding.itemId())) {
-                DatapackErrorHandler.logReferenceWarning(key,
+                DatapackErrorHandler.logReferenceWarning(key, "/item",
                         "Conflict with Java API binding; Java API takes priority: "
                                 + binding.itemId());
             }
         }
-        // 插件侧没有 Java API 插件定义通道（PluginRegistry 仅
-        // getPlugin/getAllPluginIds/createPluginStack），键集就是 plugins 表
         for (ResourceLocation unknownPluginKey :
                 findBindingsWithUnknownPluginId(entries, pluginKeys)) {
-            DatapackErrorHandler.logReferenceWarning(unknownPluginKey,
-                    "Bound plugin not found: " + entries.get(unknownPluginKey).pluginId());
+                DatapackErrorHandler.logReferenceWarning(unknownPluginKey, "/plugin",
+                        "Bound plugin not found: " + entries.get(unknownPluginKey).pluginId());
         }
         warnDuplicateBindings(entries, PluginItemBinding::itemId);
     }
 
     /**
      * Returns the keys of all gun-binding entries whose target gun id is not
-     * in the known gun id set ("Bound gun not found", 审查修复 M5).
+     * in the known gun id set ("Bound gun not found").
      *
      * <p>The known set must be the union of the datapack {@code guns}
-     * registry keys and the Java-API-registered gun ids
-     * ({@link GunRegistry#getJavaApiRegisteredGuns()}): a binding pointing
-     * at a Java-API-registered gun is fully effective at runtime and must
-     * not be flagged, while provider-defined ids
-     * ({@link GunRegistry#registerGunDefinitionProvider}) are query-time only
-     * and not enumerable, so they are not part of the set (与
-     * {@link GunRegistry#getAllGunIds} 的 javadoc 一致).</p>
+     * registry keys, the Java-API-registered gun ids and the snapshot
+     * provider ids: a binding pointing at any of them is effective at runtime
+     * and must not be flagged. Query-time provider ids are not enumerable
+     * and therefore not part of the set.</p>
      *
      * <p>Pure function (no {@link RegistryAccess}) so the rule is
      * unit-testable. The result follows the entries map's iteration order;
@@ -231,16 +221,16 @@ public final class ItemBindingValidator {
      * {@link #findBindingsWithUnknownGunId} against the {@code plugins}
      * table.
      *
-     * <p>{@code PluginRegistry} has no Java-API plugin definition channel
-     * (only {@code getPlugin}/{@code getAllPluginIds}/{@code createPluginStack}),
-     * so the known set is exactly the datapack {@code plugins} registry
-     * keys. The function is extracted purely for symmetry with the gun
-     * variant so the inlined check stays unit-testable and consistent.</p>
+     * <p>The known set is the complete plugin id enumeration of
+     * {@link org.yanbwe.modularshoot.plugin.PluginRegistry}: datapack keys,
+     * Java API ids and snapshot provider ids. The function is extracted
+     * purely for symmetry with the gun variant so the inlined check stays
+     * unit-testable and consistent.</p>
      *
      * @param entries          the binding-table key to {@link PluginItemBinding}
      *                         map
-     * @param knownPluginIds   the known plugin ids (datapack {@code plugins}
-     *                         table keys)
+     * @param knownPluginIds   the known plugin ids (datapack, Java API and
+     *                         snapshot provider ids)
      * @return the keys whose binding's {@code pluginId} is absent from
      *         {@code knownPluginIds}, in the entries map's iteration order
      */
@@ -313,7 +303,7 @@ public final class ItemBindingValidator {
             Function<T, ResourceLocation> itemIdExtractor) {
         for (ResourceLocation duplicateKey : findDuplicateItemKeys(entries, itemIdExtractor)) {
             ResourceLocation itemId = itemIdExtractor.apply(entries.get(duplicateKey));
-            DatapackErrorHandler.logReferenceWarning(duplicateKey,
+            DatapackErrorHandler.logReferenceWarning(duplicateKey, "/item",
                     "Duplicate binding for item id: " + itemId
                             + " (lexicographically smallest entry key wins; this binding is ignored)");
         }

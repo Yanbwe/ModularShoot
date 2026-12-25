@@ -20,6 +20,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.ItemAttributeModifiers;
 import net.neoforged.neoforge.common.NeoForge;
+import org.yanbwe.modularshoot.support.TestRegistryAccess;
 import org.junit.jupiter.api.Test;
 import org.yanbwe.modularshoot.attribute.AttributeModifierService;
 import org.yanbwe.modularshoot.component.GunData;
@@ -65,29 +66,9 @@ class PluginUninstallServiceBatchTest {
     private static final ResourceLocation PLUGIN_B_ID = ResourceLocation.parse("modularshoot:test_batch_plugin_b");
 
     static {
-        net.neoforged.fml.loading.LoadingModList.of(
-                List.of(), List.of(), List.of(), List.of(), Map.of());
-        net.minecraft.SharedConstants.setVersion(net.minecraft.DetectedVersion.BUILT_IN);
-        net.minecraft.server.Bootstrap.bootStrap();
-        net.neoforged.neoforge.registries.GameData.unfreezeData();
-        bindGunDataHolder();
-        // The game bus is created in the shutdown state and only started by
-        // FML during mod loading; in JUnit, post() would silently no-op and
-        // the PostPluginUninstallEvent listener below would never fire.
+        TestRegistryAccess.create();
+        TestRegistryAccess.ensureComponentsRegistered();
         NeoForge.EVENT_BUS.start();
-    }
-
-    /** Binds the {@code GUN_DATA} DeferredHolder to a direct holder (see class javadoc). */
-    private static void bindGunDataHolder() {
-        try {
-            Field holderField = net.neoforged.neoforge.registries.DeferredHolder.class.getDeclaredField("holder");
-            holderField.setAccessible(true);
-            DataComponentType<GunData> gunType = new DataComponentType.Builder<GunData>()
-                    .persistent(GunData.CODEC).build();
-            holderField.set(ModularShootDataComponents.GUN_DATA, Holder.direct(gunType));
-        } catch (Exception e) {
-            throw new IllegalStateException("GUN_DATA DeferredHolder bind failed", e);
-        }
     }
 
     // ---- definition builders --------------------------------------------
@@ -115,7 +96,7 @@ class PluginUninstallServiceBatchTest {
                 0,
                 ResourceLocation.parse("m:icon"),
                 TextureScaleMode.AUTO,
-                List.of(new PluginModifier(ATTACK_DAMAGE.toString(),
+                List.of(new PluginModifier(ATTACK_DAMAGE,
                         PluginModifier.Operation.ADD, modifierValue)),
                 Map.of(),
                 Optional.empty(),

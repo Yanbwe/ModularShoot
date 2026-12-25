@@ -51,7 +51,7 @@ public final class PluginTypeJsonCodec {
     /**
      * Warning marker text returned (not logged) when a plugin type has an
      * empty {@code tags} list. A category with no tags cannot match any
-     * plugin via set intersection (设计文档 line 2200).
+     * plugin via set intersection.
      */
     public static final String EMPTY_TAGS_WARNING =
             "Plugin type has an empty 'tags' list; it cannot match any plugin.";
@@ -97,8 +97,8 @@ public final class PluginTypeJsonCodec {
      * Validates a parsed definition and returns a list of warning markers.
      *
      * <p>Pure: no side effects, no logging. Currently surfaces a single
-     * warning marker when the {@code tags} list is empty
-     * (设计文档 line 2200). The Codec already guarantees {@code priority}
+     * warning marker when the {@code tags} list is empty.
+     * The Codec already guarantees {@code priority}
      * defaults to {@code 0} when absent, so no warning is emitted for a
      * missing priority. An empty tags list is not a codec error — the
      * category is still registered, but it cannot match any plugin; the
@@ -116,7 +116,7 @@ public final class PluginTypeJsonCodec {
      * Checks whether the definition's {@code tags} list is empty.
      *
      * <p>A category with no tags cannot match any plugin via set
-     * intersection (设计文档 line 2200).</p>
+     * intersection.</p>
      *
      * @param definition the definition to check
      * @return {@code true} when the tags list is empty

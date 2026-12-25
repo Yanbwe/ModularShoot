@@ -17,7 +17,7 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
-import net.neoforged.neoforge.registries.DeferredHolder;
+import org.yanbwe.modularshoot.support.TestRegistryAccess;
 import org.junit.jupiter.api.Test;
 import org.yanbwe.modularshoot.component.GunData;
 import org.yanbwe.modularshoot.component.ModularShootDataComponents;
@@ -31,7 +31,6 @@ import org.yanbwe.modularshoot.registry.gun.TextureScaleMode;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * Unit tests for {@link TraitMergeService} merge semantics (设计文档
@@ -72,39 +71,11 @@ class TraitMergeServiceTest {
     // ---- Environment bootstrap (probe-verified bridge, see class javadoc) -
 
     static {
-        // FML shim: FeatureFlags.<clinit> -> FeatureFlagLoader needs a non-null
-        // LoadingModList; of() installs an empty instance (loader 4.0.42).
-        net.neoforged.fml.loading.LoadingModList.of(
-                List.of(), List.of(), List.of(), List.of(), Map.of());
-        // DataFixers.<clinit> requires a current game version.
-        net.minecraft.SharedConstants.setVersion(net.minecraft.DetectedVersion.BUILT_IN);
-        // Full vanilla registry bootstrap so ItemStack/Items are usable.
-        net.minecraft.server.Bootstrap.bootStrap();
-    }
-
-    /**
-     * Binds the {@code GUN_DATA} DeferredHolder to a direct {@link Holder} so
-     * its {@code get()} resolves in JUnit (bridge of
-     * {@link GunRegistryEnsureGunDataTest}). Returns {@code false} (and the
-     * component-dependent cases degrade to skipped) when the NeoForge
-     * internals no longer expose the {@code holder} field.
-     */
-    private static boolean bindGunDataHolder() {
-        try {
-            Field holderField = DeferredHolder.class.getDeclaredField("holder");
-            holderField.setAccessible(true);
-            DataComponentType<GunData> gunType = new DataComponentType.Builder<GunData>()
-                    .persistent(GunData.CODEC).build();
-            holderField.set(ModularShootDataComponents.GUN_DATA, Holder.direct(gunType));
-            return true;
-        } catch (Exception e) {
-            System.err.println("[TraitMergeServiceTest] DeferredHolder bind failed: " + e);
-            return false;
-        }
+        TestRegistryAccess.create();
+        TestRegistryAccess.ensureComponentsRegistered();
     }
 
     /** Probe verdict: {@code true} when {@code GUN_DATA.get()} is usable in JUnit. */
-    private static final boolean GUN_DATA_BOUND = bindGunDataHolder();
 
     // ---- Helpers ----------------------------------------------------------
 
@@ -166,11 +137,9 @@ class TraitMergeServiceTest {
 
     @Test
     void bareKeyPluginTraitsMergeWithGunTraitsUnderModularshootNamespace() {
-        assumeTrue(GUN_DATA_BOUND,
-                "GUN_DATA DeferredHolder 未绑定，组件用例跳过（见类 javadoc 桥接说明）");
         // 插件 JSON 用裸键（数据包常见写法）：auto_fire 与枪械 traits 的
-        // modularshoot:auto_fire 必须是同一个键，否则合并契约静默失效
-        // （裸键落 minecraft 是历史错误，见 SharedKeyCodecs javadoc）。
+        // modularshoot:auto_fire 必须是同一个键，否则合并契约静默失效；
+        // 裸键命名空间规则由 FrameworkIds / FrameworkIdCodec 统一提供。
         Map<ResourceLocation, Boolean> result = compute(
                 ResourceLocation.parse("mypack:test_gun_" + UUID.randomUUID()),
                 Map.of(AUTO_FIRE, true),
@@ -191,8 +160,6 @@ class TraitMergeServiceTest {
 
     @Test
     void higherPriorityPluginWinsAndGunOverridesAll() {
-        assumeTrue(GUN_DATA_BOUND,
-                "GUN_DATA DeferredHolder 未绑定，组件用例跳过（见类 javadoc 桥接说明）");
         // Javadoc 合并规则 1-2：priority 升序合并，高优先级插件覆盖低优先级；
         // 规则 3：枪械固有 traits 覆盖一切插件。
         String pluginA = "mypack:test_plugin_a_" + UUID.randomUUID();

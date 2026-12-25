@@ -8,7 +8,7 @@ import org.yanbwe.modularshoot.ModularShoot;
 import org.yanbwe.modularshoot.state.PlayerStateData;
 
 /**
- * Server-to-client per-player state sync packet (任务 3.3 — PlayerState 同步节流).
+ * Server-to-client per-player state sync packet.
  *
  * <p>Carries the authoritative {@link PlayerStateData} of a player to that
  * player's own client. Sent by

@@ -13,7 +13,7 @@ import org.yanbwe.modularshoot.creative.ModularShootCreativeTabs;
 
 /**
  * Handles framework-specific behaviours that must run after a datapack
- * reload completes (设计文档 §/reload 重载行为, line 2305).
+ * reload completes.
  *
  * <p>After {@code /reload}, the seven dynamic registries are automatically
  * repopulated by NeoForge's {@code DataPackRegistryEvent} mechanism.
@@ -28,8 +28,7 @@ import org.yanbwe.modularshoot.creative.ModularShootCreativeTabs;
  *       definitions. This handler scans every online player's inventory
  *       and offhand, refreshing the component on each gun stack via
  *       {@link AttributeModifierService#refreshModifiers} so that updated
- *       stats (e.g. range 50&rarr;100) take effect immediately
- *       (设计文档 §/reload 重载行为, K1 fix).</li>
+ *       stats (e.g. range 50&rarr;100) take effect immediately.</li>
  * </ol>
  *
  * <h2>Creative-tab refresh mechanism</h2>
@@ -56,7 +55,7 @@ import org.yanbwe.modularshoot.creative.ModularShootCreativeTabs;
  * the creative inventory is next opened.</p>
  *
  * <p>This class is not instantiable. All methods are static and each is
- * under 50 lines (设计文档 §函数&lt;50行).</p>
+ * under 50 lines.</p>
  *
  * @see DatapackReloadListener
  * @see ModularShootCreativeTabs
@@ -75,7 +74,7 @@ public final class ReloadBehaviorHandler {
      * @param registryAccess the reloaded registry access (all registries
      *                       loaded and frozen)
      * @param server         the running Minecraft server, used to enumerate
-     *                       online players (K1 fix)
+     *                       online players
      */
     public static void onReloadComplete(RegistryAccess registryAccess, MinecraftServer server) {
         refreshCreativeTab(registryAccess);
@@ -112,7 +111,7 @@ public final class ReloadBehaviorHandler {
     /**
      * Refreshes the {@code ATTRIBUTE_MODIFIERS} component on every gun
      * stack held by online players, so stats changed by the reload take
-     * effect immediately rather than lingering as stale data (K1 fix).
+     * effect immediately rather than lingering as stale data.
      *
      * <p>Iterates all online players via the server's player list and
      * delegates per-player inventory scanning to
@@ -142,17 +141,16 @@ public final class ReloadBehaviorHandler {
      * skipped since a gun cannot be equipped there. Each gun stack is
      * refreshed in place by
      * {@link AttributeModifierService#refreshModifiers}, which overwrites
-     * the component with values computed from the reloaded registries
-     * (设计文档 §组件刷新时机).</p>
+     * the component with values computed from the reloaded registries.</p>
      *
      * @param player         the player whose inventory to scan
      * @param registryAccess the reloaded registry access
      * @return the number of gun stacks refreshed
      */
     private static int refreshGunsInInventory(ServerPlayer player, RegistryAccess registryAccess) {
-        // Single shared inventory-refresh implementation (阶段 5 / 任务 5.2,
-        // 合并刷新路径): GunSyncService's login path delegates to the same
-        // method, so the reload and login refreshes behave identically.
+        // Single shared inventory-refresh implementation: GunSyncService's login
+        // path delegates to the same method, so the reload and login refreshes
+        // behave identically.
         return AttributeModifierService.refreshGunModifiersInInventory(
                 player.getInventory().items, player.getOffhandItem(), registryAccess);
     }

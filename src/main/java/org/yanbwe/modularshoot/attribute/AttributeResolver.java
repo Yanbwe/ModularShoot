@@ -45,14 +45,13 @@ import org.yanbwe.modularshoot.registry.attribute.AttributeMeta;
  * (registry absent, entry absent, {@code binds} target unregistered,
  * attribute not mounted on the entity) yields {@code null} or {@code 0.0}
  * and never throws an exception, matching the degradation contract of
- * {@link AttributeBindsDegradationHandler} (设计文档 §属性元数据 binds 失效
- * 降级).</p>
+ * {@link org.yanbwe.modularshoot.degradation.AttributeBindsDegradationHandler}.</p>
  *
  * <p>The class is not instantiable; all methods are static and each is
- * under 50 lines (设计文档 §函数&lt;50行).</p>
+ * under 50 lines.</p>
  *
  * @see AttributeMeta
- * @see AttributeBindsDegradationHandler
+ * @see org.yanbwe.modularshoot.degradation.AttributeBindsDegradationHandler
  * @see AttributeModifierService
  */
 public final class AttributeResolver {
@@ -61,8 +60,8 @@ public final class AttributeResolver {
     }
 
     /**
-     * Per-{@link Registry} weak-reference cache of the bound attribute holder
-     * (审查优化, 任务 1.2): {@link #readFinalValue} resolves the same
+     * Per-{@link Registry} weak-reference cache of the bound attribute holder:
+     * {@link #readFinalValue} resolves the same
      * {@code (RegistryAccess, logicalId)} pair — metadata entry + {@code binds}
      * target holder — on every stat read of the shooting hot path. Results are
      * keyed by the actual {@link Registry} instance (not the
@@ -126,7 +125,7 @@ public final class AttributeResolver {
      * target; callers needing the bound vanilla attribute use
      * {@link #resolveBoundHolder}. A missing registry or entry yields
      * {@code null} rather than an exception (降级语义，与
-     * {@link AttributeBindsDegradationHandler} 的契约一致).
+     * {@link org.yanbwe.modularshoot.degradation.AttributeBindsDegradationHandler} 的契约一致).
      *
      * @param registryAccess the runtime registry view (for
      *                       {@code attribute_meta})
@@ -146,8 +145,7 @@ public final class AttributeResolver {
      * <p>Consults {@link BuiltInRegistries#ATTRIBUTE}; when the bound id is
      * not registered (e.g. a third-party mod was uninstalled and its
      * attribute body disappeared) the method returns {@code null} so callers
-     * can degrade gracefully without mounting modifiers or reading values
-     * (设计文档 §属性元数据 binds 失效降级).
+     * can degrade gracefully without mounting modifiers or reading values.
      *
      * @param meta the metadata entry whose {@code binds} target is resolved
      * @return the registered attribute holder, or {@code null} when the

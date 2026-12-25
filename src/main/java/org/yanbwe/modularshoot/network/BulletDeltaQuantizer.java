@@ -2,7 +2,7 @@ package org.yanbwe.modularshoot.network;
 
 /**
  * Pure fixed-point quantization / threshold / distance-decimation rules for
- * the bullet incremental-sync path (阶段 2 / 任务 2.2).
+ * the bullet incremental-sync path.
  *
  * <p><b>Purpose.</b> The previous incremental sync used an epsilon of
  * {@code 1e-6} for change detection, so a bullet whose position/direction
@@ -55,7 +55,7 @@ final class BulletDeltaQuantizer {
      * <p>These are the <em>defaults</em>; at runtime the sync service passes
      * the live config values from
      * {@link org.yanbwe.modularshoot.config.ModularShootCommonConfig} through
-     * the parameterised overloads (审查 O7). Unit tests exercise the default
+     * the parameterised overloads. Unit tests exercise the default
      * constants via the parameter-less methods.</p>
      */
     static final double CLOSE_DISTANCE = 32.0;
@@ -142,7 +142,7 @@ final class BulletDeltaQuantizer {
 
     /**
      * Parameterised variant of {@link #updateIntervalTicks(double)} accepting
-     * the live config values (审查 O7). Same band semantics: close band
+     * the live config values. Same band semantics: close band
      * updates every tick, mid band every {@code midIntervalTicks}, far band
      * every {@code farIntervalTicks}.
      *
@@ -183,7 +183,7 @@ final class BulletDeltaQuantizer {
     /**
      * Parameterised variant of
      * {@link #isUpdateEligible(double, long, long)} accepting the live
-     * config values (审查 O7).
+     * config values.
      *
      * @param distance         the bullet's distance to the player in blocks
      * @param currentTick      the current server game time (ticks)

@@ -1,8 +1,12 @@
 package org.yanbwe.modularshoot.plugin;
 
+import net.minecraft.core.Holder;
+import java.lang.reflect.Field;
+import org.yanbwe.modularshoot.api.ApiResult;
+import org.yanbwe.modularshoot.api.InstallOutcome;
+
 import com.mojang.authlib.GameProfile;
 import com.mojang.serialization.Lifecycle;
-import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.List;
@@ -13,7 +17,6 @@ import java.util.UUID;
 import net.neoforged.neoforge.registries.BaseMappedRegistry;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
-import net.minecraft.core.Holder;
 import net.minecraft.core.MappedRegistry;
 import net.minecraft.core.Registry;
 import net.minecraft.core.RegistryAccess;
@@ -61,11 +64,12 @@ import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.ticks.LevelTickAccess;
 import net.minecraft.world.scores.Scoreboard;
 import net.neoforged.neoforge.fluids.FluidType;
-import net.neoforged.neoforge.registries.DeferredHolder;
 import net.neoforged.neoforge.registries.NeoForgeRegistries;
 import org.jetbrains.annotations.Nullable;
+import org.yanbwe.modularshoot.support.TestItems;
+import org.yanbwe.modularshoot.support.TestRegistryAccess;
 import org.junit.jupiter.api.Test;
-import org.yanbwe.modularshoot.ModularShootAPI;
+import org.yanbwe.modularshoot.api.ModularShootAPI;
 import org.yanbwe.modularshoot.component.GunData;
 import org.yanbwe.modularshoot.component.ModularShootDataComponents;
 import org.yanbwe.modularshoot.component.PluginData;
@@ -90,7 +94,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *
  * <h2>JUnit environment bridge</h2>
  * <p>The probe-verified bridge of
- * {@link org.yanbwe.modularshoot.ModularShootAPIItemBindingTest} (vanilla
+ * {@link org.yanbwe.modularshoot.api.ModularShootAPIItemBindingTest} (vanilla
  * bootstrap + {@code GameData.unfreezeData()} + DeferredHolder reflection
  * bind) is required to construct {@link ItemStack}s with the framework data
  * components. The install pipeline additionally needs a {@link Player}
@@ -108,119 +112,9 @@ class PluginInstallServiceTest {
     // ModularShootAPIItemBindingTest) --------------------------------------
 
     static {
-        // FML shim: FeatureFlags.<clinit> -> FeatureFlagLoader needs a
-        // non-null LoadingModList; of() installs an empty instance.
-        net.neoforged.fml.loading.LoadingModList.of(
-                List.of(), List.of(), List.of(), List.of(), Map.of());
-        // DataFixers.<clinit> requires a current game version.
-        net.minecraft.SharedConstants.setVersion(net.minecraft.DetectedVersion.BUILT_IN);
-        // Full vanilla registry bootstrap (also freezes vanilla registries via
-        // the NeoForge vanillaSnapshot patch).
-        net.minecraft.server.Bootstrap.bootStrap();
-        // Reopen the registries for test-side registration.
-        net.neoforged.neoforge.registries.GameData.unfreezeData();
-        // NeoForge registers neoforge:fluid_type (with the minecraft:empty
-        // default) during mod loading, which never happens in JUnit. Entity's
-        // constructor resolves NeoForgeMod.EMPTY_TYPE.value() against
-        // BuiltInRegistries.REGISTRY, so the registry must be provided here.
-        registerFluidTypeRegistry();
-        registerNeoForgeAttributes();
+        TestRegistryAccess.create();
+        TestRegistryAccess.ensureComponentsRegistered();
     }
-
-    /** Guards the one-time attribute registration. */
-    private static boolean neoforgeAttributesRegistered = false;
-
-    /**
-     * NeoForge registers {@code neoforge:swim_speed} /
-     * {@code neoforge:nametag_distance} / {@code neoforge:creative_flight}
-     * into {@code minecraft:attribute} during mod loading, which never
-     * happens in JUnit. {@code LivingEntity.createLivingAttributes} (patched)
-     * and {@code DefaultAttributes.<clinit>} resolve these holders eagerly, so
-     * they must be provided here.
-     */
-    private static void registerNeoForgeAttributes() {
-        if (neoforgeAttributesRegistered) {
-            return;
-        }
-        Registry<Attribute> attributes = BuiltInRegistries.ATTRIBUTE;
-        // 若同一 JVM 内其它测试（如 StateTooltipBuildTest）已注册过这些
-        // neoforge attribute，直接跳过，避免跨测试类的重复注册冲突。
-        if (attributes.getOptional(ResourceLocation.fromNamespaceAndPath("neoforge", "swim_speed")).isPresent()) {
-            neoforgeAttributesRegistered = true;
-            return;
-        }
-        Registry.register(attributes,
-                ResourceLocation.fromNamespaceAndPath("neoforge", "swim_speed"),
-                new PercentageAttribute("neoforge.swim_speed", 1.0D, 0.0D, 1024.0D));
-        Registry.register(attributes,
-                ResourceLocation.fromNamespaceAndPath("neoforge", "nametag_distance"),
-                new RangedAttribute("neoforge.name_tag_distance", 64.0D, 0.0D, 64.0D));
-        Registry.register(attributes,
-                ResourceLocation.fromNamespaceAndPath("neoforge", "creative_flight"),
-                new BooleanAttribute("neoforge.creative_flight", false));
-        neoforgeAttributesRegistered = true;
-    }
-
-    /** Guards the one-time registration into the shared BuiltInRegistries.REGISTRY. */
-    private static boolean fluidTypeRegistryRegistered = false;
-
-    private static void registerFluidTypeRegistry() {
-        if (fluidTypeRegistryRegistered) {
-            return;
-        }
-        // 若同一 JVM 内其它测试（如 StateTooltipBuildTest）已注册过
-        // neoforge:fluid_type，直接跳过，避免跨测试类的重复注册冲突。
-        @SuppressWarnings({ "unchecked", "rawtypes" })
-        Registry<Registry<?>> registryOfRegistries = (Registry) BuiltInRegistries.REGISTRY;
-        @SuppressWarnings({ "unchecked", "rawtypes" })
-        ResourceKey<Registry<?>> fluidTypesKey = (ResourceKey) NeoForgeRegistries.Keys.FLUID_TYPES;
-        if (registryOfRegistries.getOptional(fluidTypesKey).isPresent()) {
-            fluidTypeRegistryRegistered = true;
-            return;
-        }
-        // GameData.unfreezeData() 只解冻 REGISTRY 内的注册表，REGISTRY 自身
-        // 仍是冻结的；向其中注册 fluid_type 前需单独解冻（unfreeze 为
-        // protected，测试侧用反射调用）。
-        try {
-            java.lang.reflect.Method unfreeze =
-                    BaseMappedRegistry.class.getDeclaredMethod("unfreeze");
-            unfreeze.setAccessible(true);
-            unfreeze.invoke(BuiltInRegistries.REGISTRY);
-        } catch (ReflectiveOperationException e) {
-            throw new RuntimeException(e);
-        }
-        MappedRegistry<FluidType> fluidTypes = new MappedRegistry<>(
-                NeoForgeRegistries.Keys.FLUID_TYPES, Lifecycle.stable());
-        Registry.register(fluidTypes, ResourceLocation.withDefaultNamespace("empty"),
-                new FluidType(FluidType.Properties.create().descriptionId("block.minecraft.air")));
-        // 注册进 BuiltInRegistries.REGISTRY，使 DeferredHolder 能绑定
-        // （unchecked 转换与 BuiltInRegistries 内部注册方式一致）。
-        Registry.register(registryOfRegistries, fluidTypesKey, fluidTypes);
-        fluidTypeRegistryRegistered = true;
-    }
-
-    /** Binds {@code GUN_DATA}/{@code PLUGIN_DATA} DeferredHolders to direct
-     *  {@link Holder}s so their {@code get()} resolves in JUnit (see the
-     *  reference test's probe verdict 4). */
-    private static boolean bindComponentHolders() {
-        try {
-            Field holderField = DeferredHolder.class.getDeclaredField("holder");
-            holderField.setAccessible(true);
-            DataComponentType<GunData> gunType = new DataComponentType.Builder<GunData>()
-                    .persistent(GunData.CODEC).build();
-            holderField.set(ModularShootDataComponents.GUN_DATA, Holder.direct(gunType));
-            DataComponentType<PluginData> pluginType = new DataComponentType.Builder<PluginData>()
-                    .persistent(PluginData.CODEC).build();
-            holderField.set(ModularShootDataComponents.PLUGIN_DATA, Holder.direct(pluginType));
-            return true;
-        } catch (Exception e) {
-            System.err.println("[PluginInstallServiceTest] DeferredHolder bind failed: " + e);
-            return false;
-        }
-    }
-
-    /** Probe verdict: {@code true} when the component channel is usable in JUnit. */
-    private static final boolean COMPONENT_HOLDERS_BOUND = bindComponentHolders();
 
     // ---- definition/instance builders (same shapes as
     // EffectiveSlotServiceTest / PluginUninstallServiceGateTest) ------------
@@ -271,14 +165,6 @@ class PluginInstallServiceTest {
         return new PluginTypeDefinition(tags, priority, Optional.empty(), Optional.empty());
     }
 
-    /** Registers a unique item id and returns the registered item. */
-    private static Item newUniqueItem(String discriminator) {
-        ResourceLocation id = ResourceLocation.parse(
-                "minecraft:test_" + discriminator + "_" + UUID.randomUUID());
-        Item item = new Item(new Item.Properties());
-        Registry.register(BuiltInRegistries.ITEM, id, item);
-        return item;
-    }
 
     // ---- stub Level / Player (real subclasses, no mocks) ------------------
 
@@ -602,7 +488,7 @@ class PluginInstallServiceTest {
 
     /** Builds a gun stack carrying {@code gun_data} for the given gun id. */
     private static ItemStack gunStack(ResourceLocation gunId) {
-        ItemStack stack = new ItemStack(newUniqueItem("gun"));
+        ItemStack stack = new ItemStack(TestItems.next());
         stack.set(ModularShootDataComponents.GUN_DATA.get(),
                 GunData.create(gunId, UUID.randomUUID()));
         return stack;
@@ -610,15 +496,15 @@ class PluginInstallServiceTest {
 
     /** Builds a 2-count plugin stack carrying {@code plugin_data}. */
     private static ItemStack pluginStack(ResourceLocation pluginId) {
-        ItemStack stack = new ItemStack(newUniqueItem("plugin"));
+        ItemStack stack = new ItemStack(TestItems.next());
         stack.set(ModularShootDataComponents.PLUGIN_DATA.get(), new PluginData(pluginId));
         stack.setCount(2);
         return stack;
     }
 
     /** Reads the persisted {@code installedTypeId} from a successful result. */
-    private static ResourceLocation installedType(PluginInstallService.InstallResult result) {
-        return result.installedGun()
+    private static ResourceLocation installedType(ApiResult<InstallOutcome> result) {
+        return result.orElseThrow().installedGun()
                 .get(ModularShootDataComponents.GUN_DATA.get())
                 .installedPlugins().get(0).installedTypeId();
     }
@@ -628,10 +514,10 @@ class PluginInstallServiceTest {
     @Test
     void hintSelectsPreferredTypeWhenBothMatch() {
         Env env = env();
-        PluginInstallService.InstallResult result = PluginInstallService.installPlugin(
+        ApiResult<InstallOutcome> result = PluginInstallService.installPlugin(
                 gunStack(env.gunId()), pluginStack(env.pluginId()),
                 env.player(), BARREL, env.access());
-        assertTrue(result.success(), "install with a matching hint must succeed");
+        assertTrue(result.isSuccess(), "install with a matching hint must succeed");
         assertEquals(BARREL, installedType(result),
                 "the hinted category is persisted as installedTypeId");
     }
@@ -639,10 +525,10 @@ class PluginInstallServiceTest {
     @Test
     void nullHintConductsToAutoSelection() {
         Env env = env();
-        PluginInstallService.InstallResult result = PluginInstallService.installPlugin(
+        ApiResult<InstallOutcome> result = PluginInstallService.installPlugin(
                 gunStack(env.gunId()), pluginStack(env.pluginId()),
                 env.player(), null, env.access());
-        assertTrue(result.success(), "install without a hint must succeed");
+        assertTrue(result.isSuccess(), "install without a hint must succeed");
         assertEquals(COMBAT, installedType(result),
                 "null hint keeps the original auto-selection (higher priority wins)");
     }
@@ -650,10 +536,10 @@ class PluginInstallServiceTest {
     @Test
     void hintNotMatchingFallsBackToAutoSelection() {
         Env env = env();
-        PluginInstallService.InstallResult result = PluginInstallService.installPlugin(
+        ApiResult<InstallOutcome> result = PluginInstallService.installPlugin(
                 gunStack(env.gunId()), pluginStack(env.pluginId()),
                 env.player(), ACCESSORY, env.access());
-        assertTrue(result.success(), "a non-matching hint falls back and still installs");
+        assertTrue(result.isSuccess(), "a non-matching hint falls back and still installs");
         assertEquals(COMBAT, installedType(result),
                 "an unmatched hint falls back to the three-level auto-selection");
     }
@@ -672,10 +558,10 @@ class PluginInstallServiceTest {
                 new GunData(oldData.gunId(), oldData.gunInstanceUuid(),
                         List.of(occupied), oldData.modifierVersion(), oldData.state()));
 
-        PluginInstallService.InstallResult result = PluginInstallService.installPlugin(
+        ApiResult<InstallOutcome> result = PluginInstallService.installPlugin(
                 gun, pluginStack(env.pluginId()), env.player(), BARREL, env.access());
-        assertTrue(result.success(), "a full hinted slot falls back to a matching category");
-        List<PluginInstance> installed = result.installedGun()
+        assertTrue(result.isSuccess(), "a full hinted slot falls back to a matching category");
+        List<PluginInstance> installed = result.orElseThrow().installedGun()
                 .get(ModularShootDataComponents.GUN_DATA.get()).installedPlugins();
         assertEquals(2, installed.size(), "the occupant and the new plugin are both installed");
         assertEquals(BARREL, installed.get(0).installedTypeId(),
@@ -688,10 +574,10 @@ class PluginInstallServiceTest {
     void facadeOverloadForwardsHint() {
         // 面板使用的入口：门面重载内部从 player.level() 取注册表视图并透传 hint。
         Env env = env();
-        PluginInstallService.InstallResult result = ModularShootAPI.installPlugin(
+        ApiResult<InstallOutcome> result = ModularShootAPI.installPlugin(
                 gunStack(env.gunId()), pluginStack(env.pluginId()),
                 env.player(), BARREL);
-        assertTrue(result.success(), "facade overload with a hint must succeed");
+        assertTrue(result.isSuccess(), "facade overload with a hint must succeed");
         assertEquals(BARREL, installedType(result),
                 "the hint reaches the service through the facade");
     }
@@ -704,16 +590,16 @@ class PluginInstallServiceTest {
         ItemStack gun = gunStack(env.gunId());
         ItemStack plugin = pluginStack(env.pluginId());
 
-        PluginInstallService.InstallResult result = PluginInstallService.installPlugin(
+        ApiResult<InstallOutcome> result = PluginInstallService.installPlugin(
                 gun, plugin, env.player(), BARREL, env.access());
 
-        assertTrue(result.success(), "install must succeed");
+        assertTrue(result.isSuccess(), "install must succeed");
         assertEquals(0, gun.get(ModularShootDataComponents.GUN_DATA.get())
                         .installedPlugins().size(),
                 "the original gun stack is never mutated");
         assertEquals(2, plugin.getCount(),
                 "the original plugin stack is never mutated");
-        assertEquals(1, result.consumedPlugin().getCount(),
+        assertEquals(1, result.orElseThrow().consumedPlugin().getCount(),
                 "the returned copy is shrunk by exactly one");
     }
 }

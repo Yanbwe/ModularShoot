@@ -1,0 +1,35 @@
+name: Feature or API request / 功能或接口建议
+description: Suggest gameplay, data authoring, or developer API improvements. / 建议玩法、数据编写或开发者接口改进。
+title: "[Feature] "
+labels:
+  - enhancement
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please describe the use case before proposing a specific implementation. For usage questions, the wiki and README are usually faster.
+        请先说明使用场景，再提出具体实现建议。纯使用问题通常查阅文档与 README 更快。
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case / 问题或使用场景
+      description: What are you trying to build, and what blocks you today? / 你想实现什么，目前卡在哪里？
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior / 建议的行为
+      description: Describe the outcome you want; include data or API examples if useful. / 请描述期望效果；如有帮助可附数据或接口示例。
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered / 考虑过的替代方案
+      description: Optional workarounds, existing APIs, or other approaches. / 可选的现有变通方式、已有接口或其他思路。
+  - type: input
+    id: versions
+    attributes:
+      label: Environment / 环境
+      description: ModularShoot, Minecraft, NeoForge, and Java versions if relevant. / 相关时填写 ModularShoot、Minecraft、NeoForge 与 Java 版本。

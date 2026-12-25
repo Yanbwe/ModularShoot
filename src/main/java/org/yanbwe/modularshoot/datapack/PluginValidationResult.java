@@ -5,8 +5,7 @@ import java.util.List;
 /**
  * Immutable result of validating a plugin datapack JSON entry.
  *
- * <p>Carries two categories of diagnostic messages (设计文档 §插件数据包 JSON
- * and §数据包JSON加载失败错误处理):</p>
+ * <p>Carries two categories of diagnostic messages:</p>
  *
  * <ul>
  *   <li>{@code errors} &mdash; fatal problems that should prevent the entry
@@ -22,7 +21,7 @@ import java.util.List;
  * list arguments into unmodifiable lists. The {@code DatapackErrorHandler}
  * (created in a later subtask) consumes the returned result to emit the
  * actual {@code WARN}/{@code ERROR} log lines &mdash; the validator itself
- * never logs, keeping it a pure function (设计文档 §错误处理).</p>
+ * never logs, keeping it a pure function.</p>
  *
  * @param valid    {@code true} when no fatal errors were found; {@code false}
  *                 when {@link #errors} is non-empty

@@ -9,8 +9,7 @@ import net.minecraft.client.renderer.RenderType;
 import net.minecraft.resources.ResourceLocation;
 
 /**
- * Custom {@link RenderType} definitions for bullet rendering
- * (设计文档 §渲染流程, line 1240).
+ * Custom {@link RenderType} definitions for bullet rendering.
  *
  * <p>Provides a <em>billboard</em> RenderType that combines the state shards
  * required for camera-facing quad bullets:</p>
@@ -19,7 +18,7 @@ import net.minecraft.resources.ResourceLocation;
  *       closer terrain and entities</li>
  *   <li><b>No depth write</b> — COLOR_WRITE, so a square sprite's
  *       fully-transparent corners never write depth and occlude bullets
- *       behind them (透明遮挡修复); the depth test still reads the buffer,
+ *       behind them; the depth test still reads the buffer,
  *       so terrain occlusion is unaffected. Bullet-over-bullet occlusion is
  *       resolved by alpha blending instead — see
  *       {@link BulletRenderDispatcher#sortBackToFront} for the required
@@ -93,8 +92,7 @@ public final class BulletRenderType {
     }
 
     /**
-     * Builds the composite RenderType for a single billboard texture
-     * (设计文档 §渲染流程, line 1240).
+     * Builds the composite RenderType for a single billboard texture.
      *
      * <p>State shards assembled:</p>
      * <ul>
@@ -104,7 +102,7 @@ public final class BulletRenderType {
      *   <li>Depth test — LEQUAL (occluded by closer terrain)</li>
      *   <li>Depth write — disabled (COLOR_WRITE): the square sprite's fully
      *       transparent corners must not occlude bullets behind it
-     *       (透明遮挡修复)</li>
+     *</li>
      *   <li>Cull — disabled (visible from both sides)</li>
      *   <li>Lightmap — disabled (always full-bright)</li>
      *   <li>Overlay — disabled (no hurt/damage overlay)</li>

@@ -15,7 +15,7 @@ import org.yanbwe.modularshoot.util.GunRecognition;
  * Intercepts vanilla left-click attacks when the main-hand item is a gun,
  * channelling the input into the framework's shooting engine instead.
  *
- * <p>The design doc (§交互拦截) mandates that holding a
+ * <p>Holding a
  * {@code modularshoot:gun} item must never trigger the vanilla entity-attack
  * or block-break behaviour. This handler cancels the two NeoForge events that
  * gate those actions — {@link AttackEntityEvent} (attacking an entity) and

@@ -6,6 +6,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 import net.minecraft.core.Holder;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -13,25 +14,34 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.damagesource.DamageType;
+import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.common.NeoForge;
+import org.jetbrains.annotations.Nullable;
 import org.yanbwe.modularshoot.ModularShoot;
+import org.yanbwe.modularshoot.api.BulletHandle;
 import org.yanbwe.modularshoot.attribute.AttributeResolver;
 import org.yanbwe.modularshoot.attribute.ModularShootAttributes;
 import org.yanbwe.modularshoot.bullet.BulletRecord;
 import org.yanbwe.modularshoot.bullet.BulletSnapshot;
 import org.yanbwe.modularshoot.bullet.CreationCoordinator;
 import org.yanbwe.modularshoot.component.GunData;
+import org.yanbwe.modularshoot.component.GunModifierFreshness;
+import org.yanbwe.modularshoot.component.ModularShootDataComponents;
 import org.yanbwe.modularshoot.damage.ModularShootDamageTypes;
 import org.yanbwe.modularshoot.degradation.GunDegradationHandler;
+import org.yanbwe.modularshoot.extension.ExtensionInvoker;
+import org.yanbwe.modularshoot.extension.RateLimitedLogger;
 import org.yanbwe.modularshoot.plugin.TraitMergeService;
+import org.yanbwe.modularshoot.network.GunSyncService;
 import org.yanbwe.modularshoot.network.ShootAnimSyncService;
 import org.yanbwe.modularshoot.registry.gun.GunDefinition;
 import org.yanbwe.modularshoot.registry.gun.GunRegistry;
@@ -39,7 +49,7 @@ import org.yanbwe.modularshoot.registry.gun.GunSounds;
 import org.yanbwe.modularshoot.variant.VariantPoolService;
 
 /**
- * Server-side shooting engine orchestrator (设计文档 §射击时序步骤 3-9).
+ * Server-side shooting engine orchestrator.
  *
  * <p>Called by {@link ShootPacketHandler} after the fire-rate gate and
  * modifier-version anti-cheat have passed. This class implements the remaining
@@ -62,10 +72,10 @@ import org.yanbwe.modularshoot.variant.VariantPoolService;
  *       applies elliptical spread via {@link SpreadCalculator} (每颗独立
  *       采样，天然形成霰弹分布). The client's direction is never trusted.</li>
  *   <li><b>Register bullets</b> — registers one bullet per pellet at the
- *       player's eye position with the per-dimension {@link BulletManager},
+ *       player's eye position with the per-dimension {@link org.yanbwe.modularshoot.bullet.BulletManager},
  *       then marks each as created this tick so the tick-end sync sends a
  *       full packet even if the bullet is removed by collision in the same
- *       Pre step (设计文档 §短寿命子弹保证).</li>
+ *       Pre step.</li>
  *   <li><b>Sound</b> — plays the gun's {@code shoot} sound slot at the
  *       shooter's position, if the gun definition defines one.</li>
  *   <li><b>PostShootEvent</b> — fires a non-cancelable
@@ -80,8 +90,8 @@ import org.yanbwe.modularshoot.variant.VariantPoolService;
  * <p><b>Trait merge:</b> the snapshot's traits are computed by
  * {@link org.yanbwe.modularshoot.plugin.TraitMergeService#computeTraits},
  * which merges the gun's inherent traits with all installed plugin traits
- * per 设计文档 §布尔特性合并规则 (plugins sorted by priority ascending,
- * then the gun's inherent traits override the final result).</p>
+ * using this rule: plugins sorted by priority ascending,
+ * then the gun's inherent traits override the final result.</p>
  */
 public final class ShootingEngine {
 
@@ -110,23 +120,23 @@ public final class ShootingEngine {
             ModularShootAttributes.BLOCK_PENETRATION.getKey().location();
     private static final ResourceLocation PELLET_COUNT_ID =
             ModularShootAttributes.PELLET_COUNT.getKey().location();
-    /** 单发弹丸数上限；超限 clamp + WARN（规格 §3.3）。 */
+    /** 单发弹丸数上限；超限 clamp + WARN。 */
     private static final int MAX_PELLETS = 32;
 
     /**
-     * Reserved ammo-damage-type preset state id (设计文档 §伤害类型预设机制一).
+     * Reserved ammo-damage-type preset state id.
      *
      * <p>The framework pre-registers <strong>zero</strong> states; this id is a
      * convention that upper-layer mods register themselves (STRING type, gun
      * domain). Reads therefore go through the typed state accessor
      * ({@link GunData#getStateValue}) instead of raw tag access: the backing
      * tag stores each entry as a {@code {type, value}} compound, so a raw
-     * {@code CompoundTag.getString} would always see {@code ""} (审查 R1).</p>
+     * {@code CompoundTag.getString} would always see {@code ""}.</p>
      */
     private static final ResourceLocation AMMO_DAMAGE_TYPE_STATE_ID =
             ResourceLocation.parse("modularshoot:ammo_damage_type");
 
-    /** Sound slot name for the shoot sound (设计文档 §音效系统). */
+    /** Sound slot name for the shoot sound. */
     private static final String SHOOT_SOUND_SLOT = "shoot";
 
     /** Default shoot sound volume. */
@@ -152,8 +162,7 @@ public final class ShootingEngine {
      * a single shot never resolves the same definition twice. The
      * {@code fireRate} was already resolved by
      * {@link ShootPacketHandler}'s fire-rate gate and is forwarded into the
-     * snapshot instead of being re-read from the attribute chain
-     * (审查优化, 任务 1.2).</p>
+     * snapshot instead of being re-read from the attribute chain.</p>
      *
      * @param player   the shooting server player; must not be {@code null}
      * @param gunData  the gun data of the main-hand gun; must not be {@code null}
@@ -164,7 +173,7 @@ public final class ShootingEngine {
         ItemStack gunStack = player.getMainHandItem();
         RegistryAccess registryAccess = player.registryAccess();
         // Early degradation check: if the gun definition is missing, silently
-        // cancel the shot with a rate-limited WARN (设计文档 §枪械 gunId 失效降级).
+        // cancel the shot with a rate-limited WARN.
         // The definition is resolved once here and reused below; the degraded
         // branch no longer re-resolves it. This runs before predicates and
         // PreShootEvent so that a degraded gun never fires, never triggers
@@ -175,32 +184,96 @@ public final class ShootingEngine {
         if (GunDegradationHandler.shouldSilenceShoot(player, gunStack, registryAccess, gunDefinition)) {
             return;
         }
-        // Step 3: ShootPredicate — abort on first failure (reason shown to player).
-        if (!runPredicates(player, gunStack)) {
-            return;
+        // Refresh generation-bound attribute modifiers before any attribute is
+        // read. A gun refreshed here (direct engine callers) must use the new
+        // modifierVersion and the new fire rate for this very shot; the refreshed
+        // item modifiers are re-applied to the shooter immediately.
+        if (!GunModifierFreshness.isFresh(gunData)) {
+            ItemStack beforeRefresh = gunStack.copy();
+            if (GunModifierFreshness.ensureGunModifiersFresh(gunStack, registryAccess)) {
+                GunModifierFreshness.reapplyEquipmentModifiers(player, EquipmentSlot.MAINHAND, beforeRefresh, gunStack);
+                GunData refreshed = gunStack.get(ModularShootDataComponents.GUN_DATA.get());
+                if (refreshed != null) {
+                    gunData = refreshed;
+                }
+                fireRate = AttributeResolver.readFinalValue(player, FIRE_RATE_ID, registryAccess);
+                GunSyncService.syncToPlayer(player);
+            }
         }
-        // Step 4: PreShootEvent — cancelable; abort without consuming fire-rate.
-        if (!firePreShootEvent(player, gunStack, gunData.gunId())) {
-            return;
-        }
-        // Step 5: build the frozen attribute/trait snapshot (reusing the gun
-        // definition, the registry view and the fire rate resolved above — no
-        // further registry lookups).
-        BulletSnapshot snapshot =
-                buildSnapshot(player, gunStack, gunData, registryAccess, gunDefinition, fireRate);
-        // Step 6+7: register one bullet per pellet; each pellet gets an independent
-        // spread sample, bullet id and visual composition (规格 §3.2).
-        List<BulletRecord> records = registerPellets(player, gunStack, snapshot, gunData, gunDefinition);
-        // Step 8: sound + third-person animation stay once per shot (一枪一声).
-        playShootSound(player, gunDefinition);
-        ShootAnimSyncService.getInstance().onShootFired(player);
-        // Step 9: PostShootEvent carrying every pellet.
-        firePostShootEvent(player, gunStack, records);
+        final GunData shotData = gunData;
+        final double shotFireRate = fireRate;
+        final GunDefinition shotDefinition = gunDefinition;
+        new ShootingEnginePlan() {
+            private ShootDecision decision;
+            private BulletSnapshot snapshot;
+
+            @Override
+            protected ShootDecision evaluatePredicates() {
+                decision = ShootPredicateRegistry.testAll(player, gunStack);
+                return decision;
+            }
+
+            @Override
+            protected void onPredicateDenied(String reason) {
+                showPredicateDenial(player, reason);
+            }
+
+            @Override
+            protected void prepareShot() {
+                snapshot = buildSnapshot(player, gunStack, shotData, registryAccess, shotDefinition, shotFireRate);
+            }
+
+            @Override
+            protected VariantPoolService.PoolBuild buildPool() {
+                return VariantPoolService.buildPool(registryAccess, shotDefinition, shotData);
+            }
+
+            @Override
+            protected boolean isReady() {
+                MinecraftServer server = player.getServer();
+                if (server == null) {
+                    return false;
+                }
+                currentTick = server.getTickCount();
+                return FireRateController.isReady(currentTick,
+                        FireRateController.lastShootTick(player.getUUID(), shotData.gunId()), shotFireRate);
+            }
+
+            @Override
+            protected FireRateController.CommitToken commit() {
+                return FireRateController.commit(player.getUUID(), shotData.gunId(), currentTick);
+            }
+
+            @Override
+            protected boolean postPreShootEvent() {
+                PreShootEvent event = new PreShootEvent(player, gunStack);
+                NeoForge.EVENT_BUS.post(event);
+                return event.isCanceled();
+            }
+
+            @Override
+            protected List<BulletRecord> registerPellets(VariantPoolService.PoolBuild pool) {
+                return ShootingEngine.registerPellets(player, gunStack, snapshot, shotData, shotDefinition, pool);
+            }
+
+            @Override
+            protected void afterShotFired(List<BulletRecord> records) {
+                playShootSound(player, shotDefinition);
+                ShootAnimSyncService.getInstance().onShootFired(player);
+                firePostShootEvent(player, gunStack, records);
+            }
+
+            @Override
+            protected void runPostActions(List<BulletRecord> records) {
+                runPostShootActions(player, gunStack, records, decision.postActions());
+            }
+        }.run("shoot_plan:" + player.getUUID() + ":" + shotData.gunId(),
+                "Shot plan failed while building the variant pool; shot aborted without consuming cooldown"
+                        + " (player=" + player.getName().getString() + ", gun=" + shotData.gunId() + ")");
     }
 
     /**
-     * Single gun-definition lookup seam for the shooting hot path
-     * (审查优化, 任务 1.2 回归保护).
+     * Single gun-definition lookup seam for the shooting hot path.
      *
      * <p>{@link #fire} resolves the {@link GunDefinition} for a shot through
      * exactly this method — nowhere else — so the "one gun-registry lookup per
@@ -220,62 +293,48 @@ public final class ShootingEngine {
     // --- Step 3: ShootPredicate ------------------------------------------
 
     /**
-     * Runs all registered {@link ShootPredicate}s (设计文档 §步骤三).
+     * Shows a predicate denial on the player's action bar.
      *
-     * <p>On the first failing predicate the reason is shown to the player on
-     * the action bar and the shot is aborted. A reason prefixed with
-     * {@code lang:} is treated as a translation key (matching
-     * {@link org.yanbwe.modularshoot.client.tooltip.TooltipUtils#resolveText}),
-     * so predicate registrants can return localised reasons; any other reason
-     * is shown verbatim. When no predicates are registered the shot trivially
-     * passes.</p>
+     * <p>An empty reason falls back to the generic
+     * {@code modularshoot.shoot.error.predicate} message. A reason prefixed with
+     * {@code lang:} is treated as a translation key so predicate registrants can
+     * return localised reasons; any other reason is shown verbatim.</p>
      *
-     * @param player   the shooting player
-     * @param gunStack the gun item stack being fired
-     * @return {@code true} if all predicates pass and the shot may continue;
-     *         {@code false} if a predicate failed and the shot was aborted
+     * @param player the shooting player
+     * @param reason the denial reason returned by the predicate, possibly empty
      */
-    private static boolean runPredicates(ServerPlayer player, ItemStack gunStack) {
-        ShootPredicateResult result = ShootPredicateRegistry.testAll(player, gunStack);
-        if (result.isSuccess()) {
-            return true;
+    private static void showPredicateDenial(ServerPlayer player, String reason) {
+        Component message;
+        if (reason == null || reason.isEmpty()) {
+            message = Component.translatable("modularshoot.shoot.error.predicate");
+        } else if (reason.startsWith("lang:")) {
+            message = Component.translatable(reason.substring("lang:".length()));
+        } else {
+            message = Component.literal(reason);
         }
-        String reason = result.getReason();
-        player.displayClientMessage(
-                reason != null && reason.startsWith("lang:")
-                        ? Component.translatable(reason.substring(5))
-                        : Component.literal(reason != null ? reason : ""),
-                true);
-        return false;
+        player.displayClientMessage(message, true);
     }
 
-    // --- Step 4: PreShootEvent -------------------------------------------
-
     /**
-     * Fires the cancelable {@link PreShootEvent} on the NeoForge event bus
-     * (设计文档 §步骤四).
+     * Runs the {@link PostShootAction}s collected from allowing predicates, in
+     * registration order, after the shot was successfully fired.
      *
-     * <p>A canceled event aborts the shot. Per the design contract the
-     * fire-rate cooldown is <em>not</em> consumed when the event is canceled:
-     * the last-shoot tick recorded by the fire-rate gate is rolled back via
-     * {@link FireRateController#rollbackLastShootTick}, so the next request
-     * is timed from a fresh interval (兑现 javadoc 承诺).</p>
+     * <p>Each action is invoked through {@link ExtensionInvoker}: an action that
+     * throws is logged (rate-limited) and skipped without affecting later
+     * actions or the already-fired bullets.</p>
      *
-     * @param player   the shooting player
-     * @param gunStack the gun item stack being fired
-     * @param gunId    the gun definition id（取消时用于回滚射速冷却）
-     * @return {@code true} if the event was not canceled and the shot may
-     *         continue; {@code false} if a listener canceled the shot
+     * @param player      the shooting player
+     * @param gunStack    the gun item stack the shot was fired from
+     * @param records     the live bullet records registered for this shot
+     * @param postActions the actions collected by the predicate registry
      */
-    private static boolean firePreShootEvent(ServerPlayer player, ItemStack gunStack, ResourceLocation gunId) {
-        PreShootEvent event = new PreShootEvent(player, gunStack);
-        NeoForge.EVENT_BUS.post(event);
-        if (event.isCanceled()) {
-            // 兑现 javadoc 承诺：取消的射击不消耗射速冷却（设计文档 §步骤四）。
-            FireRateController.rollbackLastShootTick(player.getUUID(), gunId);
-            return false;
+    private static void runPostShootActions(ServerPlayer player, ItemStack gunStack,
+                                            List<BulletRecord> records, List<PostShootAction> postActions) {
+        if (postActions.isEmpty()) {
+            return;
         }
-        return true;
+        List<BulletHandle> handles = List.copyOf(new ArrayList<BulletHandle>(records));
+        ShootingEnginePlan.runActions(postActions, action -> action.execute(player, gunStack, handles));
     }
 
     // --- Step 5: Attribute snapshot --------------------------------------
@@ -284,7 +343,7 @@ public final class ShootingEngine {
      * Builds the {@link BulletSnapshot} freezing the final values of all ten
      * framework attributes (each resolved through its {@code attribute_meta}
      * entry's {@code binds} target), the gun's inherent traits, the resolved
-     * damage type and the shooter identity (设计文档 §步骤五).
+     * damage type and the shooter identity.
      *
      * @param player         the shooting player (attributes read from here)
      * @param gunStack       the gun item stack (used for trait merge)
@@ -302,9 +361,9 @@ public final class ShootingEngine {
             ServerPlayer player, ItemStack gunStack, GunData gunData, RegistryAccess registryAccess,
             GunDefinition gunDefinition, double fireRate) {
         Map<ResourceLocation, Double> stats = collectAttributeStats(player, registryAccess, fireRate);
-        // Merge gun inherent traits with installed plugin traits per design doc §布尔特性合并规则.
+        // Merge gun inherent traits with installed plugin traits.
         // The gun definition was already resolved in {@link #fire}'s scope; pass it through
-        // so the merge does not re-query the guns registry (审查优化, 任务 1.2).
+        // so the merge does not re-query the guns registry.
         Map<ResourceLocation, Boolean> traits = new HashMap<>(
                 TraitMergeService.computeTraits(gunStack, registryAccess, gunDefinition));
         Holder<DamageType> damageType = resolveDamageType(player, gunData);
@@ -322,7 +381,7 @@ public final class ShootingEngine {
      * Reads the final values of all ten framework attributes from the player,
      * resolving each logical attribute id through its {@code attribute_meta}
      * entry's {@code binds} target before reading the entity's final value
-     * (逻辑属性 id → binds 目标原版属性 → 实体最终值，设计文档 §属性元数据 binds 机制).
+     * (逻辑属性 id → binds 目标原版属性 → 实体最终值).
      *
      * <p><strong>Degradation semantics:</strong> any missing link in the
      * resolution chain — metadata entry absent, {@code binds} target
@@ -363,7 +422,7 @@ public final class ShootingEngine {
     }
 
     /**
-     * Resolves the damage type for the bullet (设计文档 §伤害类型预设机制一).
+     * Resolves the damage type for the bullet.
      *
      * <p>Reads the reserved per-gun state {@code modularshoot:ammo_damage_type}.
      * If the value is non-empty it is parsed as a {@link ResourceLocation} and
@@ -404,7 +463,7 @@ public final class ShootingEngine {
     }
 
     /**
-     * 纯函数 seam（TDD / 审查 R1）：经类型化状态访问器读取伤害类型预设。
+     * 纯函数 seam(TDD)：经类型化状态访问器读取伤害类型预设。
      *
      * <p>必须走 {@link GunData#getStateValue} 而非原始 tag 的 {@code getString}：
      * backing tag 的每个条目是 {@code {type, value}} 嵌套 compound，原始读取恒为
@@ -448,8 +507,7 @@ public final class ShootingEngine {
     // --- Step 6: Spread --------------------------------------------------
 
     /**
-     * Applies elliptical spread to the player's server-side look angle
-     * (设计文档 §步骤六).
+     * Applies elliptical spread to the player's server-side look angle.
      *
      * <p>The spread is computed entirely on the server to prevent cracked
      * clients from bypassing it. The {@code accuracy_yaw} and
@@ -472,8 +530,8 @@ public final class ShootingEngine {
     // --- Step 7: Register bullets ----------------------------------------
 
     /**
-     * 注册单发全部弹丸（规格 §3.2 步骤七改造）。每颗深拷贝快照、逐弹丸独立变体 roll
-     * （机制四 §6.4 逐弹丸语义）、逐颗执行效果贡献者（机制三）、独立散布采样、独立
+     * 注册单发全部弹丸。每颗深拷贝快照、逐弹丸独立变体 roll、
+     * 逐颗执行效果贡献者、独立散布采样、独立
      * ID 与视觉组合，并逐颗完成注册与网络标记（CreationCoordinator，
      * 短寿命子弹保证为逐子弹语义）。音效与第三人称动画由调用方在循环外保持一次。
      *
@@ -487,28 +545,30 @@ public final class ShootingEngine {
      */
     private static List<BulletRecord> registerPellets(
             ServerPlayer player, ItemStack gunStack, BulletSnapshot snapshot, GunData gunData,
-            GunDefinition gunDefinition) {
+            GunDefinition gunDefinition, VariantPoolService.PoolBuild variantPool) {
         int pellets = resolvePelletCount(snapshot);
-        // 审查优化 P3/P4: 变体池对同一 (gunDef, gunData, registry) 是确定性的，
-        // 每发只构建一次（含 contributor 收集与每插件注册表查找），逐弹丸仅做
-        // 独立 roll —— roll 仍使用独立随机采样，逐弹丸语义（规格 §6.4）不变。
-        VariantPoolService.PoolBuild variantPool =
-                VariantPoolService.buildPool(player.registryAccess(), gunDefinition, gunData);
+        // 变体池由调用方在提交冷却前构建（同一 (gunDef, gunData, registry) 每发只
+        // 构建一次），逐弹丸仅做独立 roll。
         List<BulletRecord> records = new ArrayList<>(pellets);
         for (int i = 0; i < pellets; i++) {
             BulletSnapshot copy = snapshot.copy();
-            // 变体池逐弹丸独立 roll（规格 §6.4 逐弹丸语义）：每颗独立选举，霰弹中可
+            // 变体池逐弹丸独立 roll：每颗独立选举，霰弹中可
             // 混合出现不同变体；无选中 → 本颗普通弹（静默）。在 copy 之后、效果贡献者
             // 之前执行 → 变体 damage_type 覆盖 ammo 预设（变体优先），效果贡献者可
             // 叠加在变体结果之上。
             VariantPoolService.rollFromPool(variantPool, player.level().getRandom())
                     .ifPresent(id -> VariantPoolService.apply(id, player.registryAccess(), copy));
-            // 机制三：效果贡献者按注册顺序改写本颗快照（规格 §5.1：copy 之后、applySpread 之前）。
+            // 效果贡献者按注册顺序改写本颗快照。
             ShootEffectRegistry.applyEffects(player, gunStack, copy, i, pellets);
             Vec3 direction = applySpread(player, copy);        // 每颗独立散布采样（纯函数）
             BulletRecord record = registerBullet(player, copy, direction, gunData);
+            if (record == null) {
+                // Active-bullet budget exhausted (per-dimension or per-player
+                // limit): stop spawning further pellets for this shot.
+                break;
+            }
             records.add(record);
-            // 审查优化 P8: isDebugEnabled 守卫——参数（含 getString）在 DEBUG
+            // isDebugEnabled 守卫——参数（含 getString）在 DEBUG
             // 关闭时也逐弹丸求值。
             if (ModularShoot.LOGGER.isDebugEnabled()) {
                 ModularShoot.LOGGER.debug("Pellet fired: id={}, gun={}, player={}, pellet={}/{}",
@@ -540,13 +600,13 @@ public final class ShootingEngine {
 
     /**
      * Creates and registers a {@link BulletRecord} with the per-dimension
-     * {@code BulletManager} (设计文档 §步骤七).
+     * {@code BulletManager}.
      *
      * <p>The bullet spawns at the player's eye position to avoid the body
      * collision box blocking the first tick. Creation, id allocation, visual
      * composition and registration are delegated to
      * {@link CreationCoordinator}, which also performs the short-life network
-     * marking (D-03) — so {@code BulletManager} stays storage-only.</p>
+     * marking — so {@code BulletManager} stays storage-only.</p>
      *
      * <p>The player-firing path supplies the in-scope {@code gunData} directly
      * (already resolved in {@link #fire}'s scope), so no reverse inventory
@@ -558,9 +618,10 @@ public final class ShootingEngine {
      * @param gunData    the firing gun's data (already resolved in
      *                   {@link #fire}'s scope); never {@code null} on this path
      * @return the live, registered {@link BulletRecord} with
-     *         creation-frozen composed style
+     *         creation-frozen composed style, or {@code null} when the active
+     *         bullet budget rejected it
      */
-    private static BulletRecord registerBullet(
+    private static @Nullable BulletRecord registerBullet(
             ServerPlayer player, BulletSnapshot snapshot, Vec3 direction,
             GunData gunData) {
         Vec3 position = player.getEyePosition();
@@ -571,8 +632,7 @@ public final class ShootingEngine {
     // --- Step 8: Sound ---------------------------------------------------
 
     /**
-     * Plays the gun's {@code shoot} sound at the shooter's position
-     * (设计文档 §步骤八, §音效系统).
+     * Plays the gun's {@code shoot} sound at the shooter's position.
      *
      * <p>The sound id is read from {@link GunDefinition#sounds()} under the
      * {@code "shoot"} slot. If the slot is absent or the sound event is not
@@ -626,7 +686,7 @@ public final class ShootingEngine {
 
     /**
      * Fires the non-cancelable {@link PostShootEvent} on the NeoForge event
-     * bus (设计文档 §步骤九).
+     * bus.
      *
      * <p>This event carries the live, already-registered
      * {@link BulletRecord}s of every pellet so that listeners observe the

@@ -9,8 +9,7 @@ import org.yanbwe.modularshoot.registry.attribute.AttributeMeta;
 /**
  * Handles graceful degradation when an {@link AttributeMeta} entry's
  * {@code binds} field points to a vanilla {@link Attribute} that is not
- * registered in {@link BuiltInRegistries#ATTRIBUTE}
- * (设计文档 §属性元数据 binds 失效降级, lines 2345-2351).
+ * registered in {@link BuiltInRegistries#ATTRIBUTE}.
  *
  * <p>When a third-party mod is uninstalled, its attribute body disappears
  * from the vanilla {@code ATTRIBUTE} registry, but the framework's
@@ -26,7 +25,7 @@ import org.yanbwe.modularshoot.registry.attribute.AttributeMeta;
  *       (the NeoForge registry guarantees entry retention).</li>
  *   <li><b>Modifier mounting</b> &mdash; attributes whose {@code binds}
  *       target is unregistered are silently skipped by the
- *       {@code AttributeModifierService}; no {@link AttributeModifier} is
+ *       {@code AttributeModifierService}; no {@link net.minecraft.world.entity.ai.attributes.AttributeModifier} is
  *       mounted on the player and no exception is thrown.</li>
  *   <li><b>Tooltip</b> &mdash; tooltip systems use
  *       {@link #isAttributeRegistered} to skip rows whose {@code binds}
@@ -41,7 +40,7 @@ import org.yanbwe.modularshoot.registry.attribute.AttributeMeta;
  * </ul>
  *
  * <p>The class is not instantiable; all methods are static and each is
- * under 50 lines (设计文档 §函数&lt;50行).</p>
+ * under 50 lines.</p>
  *
  * @see AttributeMeta#binds()
  * @see BuiltInRegistries#ATTRIBUTE

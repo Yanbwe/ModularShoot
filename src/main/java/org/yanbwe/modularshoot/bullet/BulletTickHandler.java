@@ -12,6 +12,7 @@ import net.minecraft.world.phys.Vec3;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.tick.LevelTickEvent;
+import org.yanbwe.modularshoot.config.ModularShootCommonConfig;
 import org.yanbwe.modularshoot.ModularShoot;
 import org.yanbwe.modularshoot.attribute.ModularShootAttributes;
 import org.yanbwe.modularshoot.damage.DamageApplier;
@@ -21,11 +22,10 @@ import org.yanbwe.modularshoot.network.BulletHitS2CPacket;
 import org.yanbwe.modularshoot.trait.RemoveReason;
 
 /**
- * Server-side per-tick bullet flight driver (设计文档 §子弹飞行与碰撞检测).
+ * Server-side per-tick bullet flight driver.
  *
  * <p>Listens to {@link LevelTickEvent.Pre} on the game bus and, for every
- * active bullet in the dimension, performs the full flight pipeline
- * (设计文档 §执行顺序):
+ * active bullet in the dimension, performs the full flight pipeline:
  * {@code onTick} hook, aging, straight-line position advance, collision
  * detection (with per-chunk entity candidate cache), penetration
  * bookkeeping, damage application, range expiry, then unloaded-chunk
@@ -35,8 +35,7 @@ import org.yanbwe.modularshoot.trait.RemoveReason;
  * range and unloaded-chunk expiry so that a bullet whose final step both
  * passes through a target and exceeds its range still hits the target. If
  * range/unloaded checks ran first, the bullet would be removed for expiring
- * and the target along the last step would be silently missed
- * (设计文档 §执行顺序 — 碰撞检测先于范围/未加载检查).</p>
+ * and the target along the last step would be silently missed.</p>
  *
  * <p><b>Server-only.</b> The event fires on both logical sides; a
  * {@code level.isClientSide()} guard ensures the authoritative server drives
@@ -57,15 +56,15 @@ import org.yanbwe.modularshoot.trait.RemoveReason;
  *
  * <h2>Position advance</h2>
  * <p>Each tick the bullet advances {@code bullet_speed / 20} blocks along its
- * current (normalized) direction — no gravity, straight-line flight
- * (设计文档 §位置推进). The step length equals {@code bullet_speed / 20}
+ * current (normalized) direction — no gravity, straight-line flight.
+ * The step length equals {@code bullet_speed / 20}
  * (the attribute value is in blocks-per-second; dividing by 20 yields
  * blocks-per-tick), read from the frozen snapshot, so in-flight attribute
  * changes on the gun do not affect already-fired bullets. A bullet whose
  * frozen {@code bullet_speed} is ≤ 0 (the attribute floor is 0 and plugin
  * modifiers can push it there) can never advance — its step length and
  * traveled distance stay zero, so range expiry can never fire; it is removed
- * immediately as {@code EXPIRED} before position advance (审查修复 M2).</p>
+ * immediately as {@code EXPIRED} before position advance.</p>
  */
 @EventBusSubscriber(modid = ModularShoot.MODID)
 public final class BulletTickHandler {
@@ -102,7 +101,7 @@ public final class BulletTickHandler {
 
     /**
      * Iterates every active bullet in the dimension and advances its flight
-     * by one tick (设计文档 §子弹飞行与碰撞检测).
+     * by one tick.
      *
      * <p>Iterates the live weakly-consistent view
      * ({@link BulletManager#getActiveBullets()}) instead of a per-tick
@@ -118,7 +117,7 @@ public final class BulletTickHandler {
      */
     private static void tickBullets(Level level) {
         BulletManager manager = BulletManager.get(level);
-        // 审查优化 P8: live 视图替代每 tick 防御拷贝（getAllBullets 的
+        // live 视图替代每 tick 防御拷贝（getAllBullets 的
         // new ArrayList）。ConcurrentHashMap 迭代弱一致：迭代中 removeBullet
         // 不抛 CME；被移除的子弹若仍被迭代到，processBullet 的 liveness
         // 复查（onTick 后 getBulletById == null）会跳过它。与快照的唯一差异：
@@ -126,7 +125,7 @@ public final class BulletTickHandler {
         // 不会发生——见类 javadoc）。
         Collection<BulletRecord> bullets = manager.getActiveBullets();
         // Per-tick entity candidate cache: one chunk query shared by every
-        // bullet in the same chunk (设计文档 §空间分区). Discarded with this
+        // bullet in the same chunk. Discarded with this
         // method's frame; the server tick is single-threaded.
         Map<Long, CollisionDetector.ChunkEntityQuery> entityCache = new HashMap<>();
         for (BulletRecord bullet : bullets) {
@@ -135,8 +134,7 @@ public final class BulletTickHandler {
     }
 
     /**
-     * Processes a single bullet for one tick, executing the flight pipeline
-     * (设计文档 §执行顺序):
+     * Processes a single bullet for one tick, executing the flight pipeline:
      * {@code onTick} hook, aging, position advance, collision detection
      * (with per-chunk entity candidate cache), penetration/damage, range
      * expiry, then unloaded-chunk expiry.
@@ -148,7 +146,7 @@ public final class BulletTickHandler {
      * expiring. Each stage returns early once the bullet is removed so no
      * further processing runs on a dead record.</p>
      *
-     * <p><b>onTick liveness check (W13 fix).</b> Immediately after the
+     * <p><b>onTick liveness check .</b> Immediately after the
      * {@code onTick} hook fires, the bullet's continued presence in the
      * manager's id index is verified. If an {@code onTick} callback removed
      * the bullet (e.g. a fuse/detonation trait), the remaining stages are
@@ -158,15 +156,19 @@ public final class BulletTickHandler {
      * @param level   the server level
      * @param manager the dimension's bullet manager
      * @param bullet  the bullet to advance
+     * <p>Package-private for headless tests: the aging / max-lifetime / stationary
+     * branches run before any {@code level} access, so a test may pass a
+     * {@code null} level to exercise them.</p>
+     *
      * @param entityCache the per-tick per-chunk entity candidate cache
-     *                    (设计文档 §空间分区)
+     *                    
      */
-    private static void processBullet(Level level, BulletManager manager, BulletRecord bullet,
+    static void processBullet(Level level, BulletManager manager, BulletRecord bullet,
                                       Map<Long, CollisionDetector.ChunkEntityQuery> entityCache) {
         // 1. onTick trait hook — fire ON_TICK callbacks before aging/advance.
         BulletHookInvoker.fireOnTick(bullet);
 
-        // 1b. liveness check (W13 fix): an onTick hook may have called
+        // 1b. liveness check : an onTick hook may have called
         //     manager.removeBullet(...) (e.g. a "fuse" trait that detonates
         //     after N ticks). Once the bullet is evicted from the id index,
         //     every subsequent stage would operate on a stale record —
@@ -181,8 +183,18 @@ public final class BulletTickHandler {
         // 2. age++
         bullet.incrementAge();
 
+        // 2.2 maximum lifetime: bullets older than the configured
+        //     maximum age are removed with the MAX_LIFETIME reason (ON_EXPIRE then
+        //     ON_REMOVE), regardless of range, speed or hits. The comparison is
+        //     strictly greater than, so a max age of N allows N ticks of flight.
+        if (bullet.getAge() > ModularShootCommonConfig.getBulletMaxLifetimeTicks()) {
+            BulletHookInvoker.fireOnExpire(bullet);
+            manager.removeBullet(bullet.getBulletId(), RemoveReason.MAX_LIFETIME);
+            return;
+        }
+
         // 2.5 stationary expiry — speed ≤ 0 can never advance past range
-        //     (审查修复 M2): mirrors checkRangeExpiry's onExpire → remove(EXPIRED)
+        // mirrors checkRangeExpiry's onExpire → remove(EXPIRED)
         //     ordering, then bails out of the rest of this tick's pipeline.
         if (isStationary(bullet.getSnapshot())) {
             BulletHookInvoker.fireOnExpire(bullet);
@@ -195,20 +207,20 @@ public final class BulletTickHandler {
         advancePosition(bullet);
 
         // 4. collision detection → penetration dedup → damage application
-        //    (设计文档 §执行顺序: 碰撞检测必须在范围/未加载检查之前执行，
-        //    否则子弹本 tick 步进既穿过目标又超出射程时会因射程移除而漏判命中)
+        //    碰撞检测必须在范围/未加载检查之前执行，
+        //    否则子弹本 tick 步进既穿过目标又超出射程时会因射程移除而漏判命中
         if (handleCollision(level, manager, bullet, prevPos, entityCache)) {
             return;
         }
 
         // 5. range expiry — the bullet's lifetime has ended
-        //    (设计文档 §执行顺序: 范围检查在碰撞检测之后)
+        //    
         if (checkRangeExpiry(manager, bullet)) {
             return;
         }
 
         // 6. unloaded-chunk expiry — cannot raycast into unloaded space
-        //    (设计文档 §执行顺序: 未加载区块处理在范围检查之后)
+        //    
         if (checkUnloadedChunk(level, manager, bullet)) {
             return;
         }
@@ -216,29 +228,31 @@ public final class BulletTickHandler {
 
     /**
      * Runs collision detection on the bullet's step and dispatches the result
-     * to the penetration/damage pipeline (设计文档 §步骤十).
+     * to the penetration/damage pipeline.
      *
-     * <p>When the nearest hit is an entity, a {@link BulletHitS2CPacket} is
-     * broadcast to nearby clients, the damage post-processor chain computes
-     * the final damage, {@link DamageApplier#applyDamage} applies it via the
-     * vanilla {@code hurt()} flow, the {@code onHit} trait hook fires for
-     * side effects, and then {@link PenetrationHandler#handleEntityHit}
-     * decides whether the bullet penetrates or is removed. When the nearest
-     * hit is a block, the hit is broadcast and
+     * <p>When the nearest hit is an entity, the damage post-processor chain
+     * computes the final damage, {@link DamageApplier#applyDamage} applies it
+     * via the vanilla {@code hurt()} flow, the {@code onHit} trait hook fires
+     * for side effects, and then {@link PenetrationHandler#handleEntityHit}
+     * decides whether the bullet penetrates or is removed. The hit is
+     * broadcast afterwards so the packet can say whether the hit was lethal
+     * and whether the bullet penetrated ({@code PIERCE}) or stopped
+     * ({@code ENTITY}). When the nearest hit is a block,
      * {@link PenetrationHandler#handleBlockHit} fires the {@code onBlockHit}
-     * hook and decides penetration vs removal.</p>
+     * hook and decides penetration vs removal, and the hit is broadcast with
+     * the matching type ({@code BLOCK} or {@code PIERCE}).</p>
      *
      * <p>Penetration dedup is handled inside {@link PenetrationHandler} (and
      * the dedup sets are read by {@link CollisionDetector}): a target already
      * in the bullet's dedup set is skipped, so the same entity/block is never
-     * hit twice by one bullet (设计文档 §穿透去重).</p>
+     * hit twice by one bullet.</p>
      *
      * @param level   the server level
      * @param manager the dimension's bullet manager
      * @param bullet  the bullet being processed
      * @param prevPos the bullet's position before this tick's advance
      * @param entityCache the per-tick per-chunk entity candidate cache
-     *                    (设计文档 §空间分区)
+     *                    
      * @return {@code true} if the bullet was removed by this collision (the
      *         caller should skip further processing this tick); {@code false}
      *         if the bullet continues flying (no hit, or penetration succeeded)
@@ -261,11 +275,10 @@ public final class BulletTickHandler {
     }
 
     /**
-     * Processes an entity collision: broadcasts the hit to nearby clients,
-     * runs the damage post-processor chain, applies the finalised damage,
-     * fires the {@code onHit} hook, then delegates to
-     * {@link PenetrationHandler} for penetration bookkeeping
-     * (设计文档 §步骤十 — 命中实体).
+     * Processes an entity collision: runs the damage post-processor chain,
+     * applies the finalised damage, fires the {@code onHit} hook, delegates
+     * to {@link PenetrationHandler} for penetration bookkeeping, then
+     * broadcasts the hit with its kill flag and final hit type.
      *
      * @param level   the server level (used for hit-broadcast distribution)
      * @param manager the dimension's bullet manager
@@ -276,19 +289,24 @@ public final class BulletTickHandler {
      *         {@code false} if the bullet continues flying (successful penetration)
      */
     private static boolean handleEntityCollision(ServerLevel level, BulletManager manager, BulletRecord bullet, Entity target, Vec3 hitPos) {
-        BulletHitBroadcastService.broadcastHit(level, bullet, hitPos, BulletHitS2CPacket.HitType.ENTITY, target.getId());
         double baseDamage = bullet.getSnapshot().getStat(HIT_DAMAGE_ID);
         double finalDamage = DamageHandlerRegistry.processChain(bullet, target, baseDamage);
+        boolean wasAlive = target.isAlive();
         DamageApplier.applyDamage(bullet, target, finalDamage);
+        boolean killed = wasAlive && !target.isAlive();
         BulletHookInvoker.fireOnHit(bullet, target);
-        return PenetrationHandler.handleEntityHit(bullet, target, manager);
+        boolean removed = PenetrationHandler.handleEntityHit(bullet, target, manager);
+        BulletHitBroadcastService.broadcastHit(level, bullet, hitPos,
+                removed ? BulletHitS2CPacket.HitType.ENTITY : BulletHitS2CPacket.HitType.PIERCE,
+                target.getId(), killed);
+        return removed;
     }
 
     /**
-     * Processes a block collision: broadcasts the hit to nearby clients, then
-     * delegates to {@link PenetrationHandler} which fires the
-     * {@code onBlockHit} hook and decides penetration vs removal
-     * (设计文档 §步骤十 — 命中方块).
+     * Processes a block collision: delegates to {@link PenetrationHandler}
+     * which fires the {@code onBlockHit} hook and decides penetration vs
+     * removal, then broadcasts the hit as {@code BLOCK} when the bullet
+     * stopped or {@code PIERCE} when it continued flying.
      *
      * @param level   the server level (used for hit-broadcast distribution)
      * @param manager the dimension's bullet manager
@@ -301,8 +319,11 @@ public final class BulletTickHandler {
      */
     private static boolean handleBlockCollision(ServerLevel level, BulletManager manager, BulletRecord bullet,
                                                  net.minecraft.core.BlockPos pos, net.minecraft.core.Direction face, Vec3 hitPos) {
-        BulletHitBroadcastService.broadcastHit(level, bullet, hitPos, BulletHitS2CPacket.HitType.BLOCK, BulletHitS2CPacket.NO_ENTITY);
-        return PenetrationHandler.handleBlockHit(bullet, pos, face, manager);
+        boolean removed = PenetrationHandler.handleBlockHit(bullet, pos, face, manager);
+        BulletHitBroadcastService.broadcastHit(level, bullet, hitPos,
+                removed ? BulletHitS2CPacket.HitType.BLOCK : BulletHitS2CPacket.HitType.PIERCE,
+                BulletHitS2CPacket.NO_ENTITY, false);
+        return removed;
     }
 
     /**
@@ -326,7 +347,7 @@ public final class BulletTickHandler {
 
     /**
      * Pure decision: a bullet whose frozen speed is ≤ 0 can never advance
-     * past its range and must expire immediately (审查修复 M2).
+     * past its range and must expire immediately.
      *
      * <p>With {@code stepLength = bullet_speed / 20}, a zero or negative
      * speed yields a zero (or backwards, non-accumulating) step and
@@ -340,7 +361,7 @@ public final class BulletTickHandler {
      * @param snapshot the bullet's frozen snapshot
      * @return {@code true} if the bullet cannot advance and must expire
      */
-    static boolean isStationary(BulletSnapshot snapshot) {
+    static boolean isStationary(org.yanbwe.modularshoot.api.BulletSnapshot snapshot) {
         return snapshot.getStat(BULLET_SPEED_ID) <= 0.0;
     }
 
@@ -350,13 +371,12 @@ public final class BulletTickHandler {
      *
      * <p>No gravity is applied — flight is straight-line. The direction is
      * assumed normalized (guaranteed at construction). The attribute value is
-     * in blocks-per-second; dividing by 20 yields blocks-per-tick
-     * (设计文档 §位置推进).</p>
+     * in blocks-per-second; dividing by 20 yields blocks-per-tick.</p>
      *
      * @param bullet the bullet to advance
      */
     private static void advancePosition(BulletRecord bullet) {
-        BulletSnapshot snapshot = bullet.getSnapshot();
+        org.yanbwe.modularshoot.api.BulletSnapshot snapshot = bullet.getSnapshot();
         double stepLength = snapshot.getStat(BULLET_SPEED_ID) / 20.0;
         Vec3 direction = bullet.getDirection();
         Vec3 oldPos = bullet.getPosition();
@@ -368,12 +388,11 @@ public final class BulletTickHandler {
     /**
      * Checks whether the bullet has exceeded its {@code range}; if so, fires
      * {@code onExpire} and removes the bullet with
-     * {@link RemoveReason#EXPIRED} (设计文档 §范围检查).
+     * {@link RemoveReason#EXPIRED}.
      *
      * <p>The {@code ON_EXPIRE} hook fires first (semantic: the bullet's life
      * has ended), then {@link BulletManager#removeBullet} internally fires
-     * {@code ON_REMOVE} with {@link RemoveReason#EXPIRED} (设计文档
-     * §onExpire 与 onRemove 的触发关系).</p>
+     * {@code ON_REMOVE} with {@link RemoveReason#EXPIRED}.</p>
      *
      * @param manager the dimension's bullet manager
      * @param bullet  the bullet to check
@@ -392,16 +411,14 @@ public final class BulletTickHandler {
 
     /**
      * Checks whether the bullet has advanced into an unloaded chunk; if so,
-     * removes the bullet with {@link RemoveReason#UNLOADED_CHUNK}
-     * (设计文档 §未加载区块处理).
+     * removes the bullet with {@link RemoveReason#UNLOADED_CHUNK}.
      *
      * <p>The framework never force-loads chunks for bullet simulation: a
      * bullet entering unloaded space is silently dropped to avoid remote
      * shots triggering large-scale chunk loading. This scenario fires only
      * {@code ON_REMOVE} (via {@link BulletManager#removeBullet}) — it does
      * <em>not</em> fire {@code ON_EXPIRE}, which is reserved for the
-     * range-exceeded lifetime-end case (设计文档 §onExpire 与 onRemove 的
-     * 触发关系).</p>
+     * range-exceeded lifetime-end case.</p>
      *
      * @param level   the server level used for the chunk-loaded query
      * @param manager the dimension's bullet manager

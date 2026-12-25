@@ -9,18 +9,21 @@ import net.minecraft.core.Registry;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.resources.ResourceLocation;
 import org.junit.jupiter.api.Test;
+import org.yanbwe.modularshoot.registry.DefinitionSource;
 import org.yanbwe.modularshoot.registry.ModularShootRegistries;
+import org.yanbwe.modularshoot.registry.RegistrationHandle;
 import org.yanbwe.modularshoot.registry.gun.TextureScaleMode;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Unit tests for the plugin Java registration channels (审查 E1 — 与枪械侧
  * {@code GunRegistry.registerGun}/{@code registerGunDefinitionProvider} 对称):
  * static {@link PluginRegistry#registerPlugin} definitions win over datapack
- * entries with the same id, and dynamic providers resolve ids that no
- * registry knows.
+ * entries with the same id, and snapshot providers expose enumerable
+ * definitions through {@link PluginDefinitionProvider#getDefinitions()}.
  */
 class PluginRegistryJavaApiTest {
 
@@ -65,52 +68,67 @@ class PluginRegistryJavaApiTest {
     @Test
     void javaApiDefinitionWinsOverDatapackEntry() {
         PluginDefinition javaDef = pluginDef(111);
-        PluginRegistry.registerPlugin(CLASH_ID, javaDef);
+        RegistrationHandle handle = PluginRegistry.registerPlugin(CLASH_ID, javaDef);
+        try {
+            RegistryAccess access = access(Map.of(CLASH_ID, pluginDef(222)));
 
-        RegistryAccess access = access(Map.of(CLASH_ID, pluginDef(222)));
-
-        assertEquals(javaDef, PluginRegistry.getPlugin(access, CLASH_ID).orElse(null),
-                "Java-API-registered plugins must take priority over datapack entries (审查 E1)");
+            assertEquals(javaDef, PluginRegistry.getPlugin(access, CLASH_ID).orElse(null),
+                    "Java-API-registered plugins must take priority over datapack entries (审查 E1)");
+        } finally {
+            assertTrue(handle.unregister());
+        }
     }
 
     @Test
     void javaApiDefinitionResolvesWithoutDatapackEntryAndIsEnumerated() {
         PluginDefinition javaDef = pluginDef(333);
-        PluginRegistry.registerPlugin(JAVA_ONLY_ID, javaDef);
+        RegistrationHandle handle = PluginRegistry.registerPlugin(JAVA_ONLY_ID, javaDef);
+        try {
+            RegistryAccess empty = access(Map.of());
 
-        RegistryAccess empty = access(Map.of());
-
-        assertEquals(javaDef, PluginRegistry.getPlugin(empty, JAVA_ONLY_ID).orElse(null),
-                "Java-API plugins resolve even when the datapack registry lacks the id");
-        assertTrue(PluginRegistry.getAllPluginIds(empty).contains(JAVA_ONLY_ID),
-                "getAllPluginIds must include Java-API ids");
+            assertEquals(javaDef, PluginRegistry.getPlugin(empty, JAVA_ONLY_ID).orElse(null),
+                    "Java-API plugins resolve even when the datapack registry lacks the id");
+            assertTrue(PluginRegistry.getAllPluginIds(empty).contains(JAVA_ONLY_ID),
+                    "getAllPluginIds must include Java-API ids");
+        } finally {
+            assertTrue(handle.unregister());
+        }
     }
 
     @Test
-    void providerResolvesIdsBetweenJavaApiAndDatapack() {
-        PluginDefinition dynamicDef = pluginDef(444);
-        PluginRegistry.registerPluginDefinitionProvider(pluginId ->
-                DYNAMIC_ID.equals(pluginId) ? Optional.of(dynamicDef) : Optional.empty());
+    void snapshotProviderResolvesAndIsEnumeratedBySource() {
+        PluginDefinition providedDef = pluginDef(444);
+        RegistrationHandle handle = PluginRegistry.registerPluginDefinitionProvider(
+                () -> Map.of(DYNAMIC_ID, providedDef));
+        try {
+            RegistryAccess empty = access(Map.of());
 
-        RegistryAccess empty = access(Map.of());
-
-        assertEquals(dynamicDef, PluginRegistry.getPlugin(empty, DYNAMIC_ID).orElse(null),
-                "providers resolve query-time ids (审查 E1)");
-        assertTrue(PluginRegistry.getAllPluginIds(empty).contains(DYNAMIC_ID) == false,
-                "provider-defined ids are query-time only and not enumerated (同枪械侧语义)");
+            assertEquals(providedDef, PluginRegistry.getPlugin(empty, DYNAMIC_ID).orElse(null),
+                    "a definitions-only provider resolves its declared ids (审查 E1)");
+            assertTrue(PluginRegistry.getAllPluginIds(empty).contains(DYNAMIC_ID),
+                    "provider definitions are enumerable");
+            assertTrue(PluginRegistry.getAllPluginIds(empty, DefinitionSource.PROVIDER).contains(DYNAMIC_ID),
+                    "provider definitions are enumerated under the PROVIDER source");
+            assertEquals(providedDef,
+                    PluginRegistry.getPlugin(empty, DYNAMIC_ID, DefinitionSource.PROVIDER).orElse(null));
+        } finally {
+            assertTrue(handle.unregister());
+        }
+        assertTrue(PluginRegistry.getPlugin(access(Map.of()), DYNAMIC_ID).isEmpty(),
+                "unregistering the provider removes its definitions");
     }
 
     @Test
-    void throwingProviderDegradesToEmpty() {
+    void throwingProviderIsRejectedAtRegistration() {
         ResourceLocation faulty = ResourceLocation.parse("e1test:faulty_plugin");
-        PluginRegistry.registerPluginDefinitionProvider(pluginId -> {
-            if (faulty.equals(pluginId)) {
-                throw new IllegalStateException("deliberate test failure");
-            }
-            return Optional.empty();
-        });
+        PluginDefinitionProvider throwing = () -> {
+            throw new IllegalStateException("deliberate test failure");
+        };
+        assertThrows(IllegalArgumentException.class,
+                () -> PluginRegistry.registerPluginDefinitionProvider(throwing),
+                "a provider that fails to supply its initial snapshot is rejected at registration");
 
         assertTrue(PluginRegistry.getPlugin(access(Map.of()), faulty).isEmpty(),
-                "a faulty provider is swallowed and degrades to empty (同枪械侧降级哲学)");
+                "a rejected provider registers nothing and the id stays unresolved");
     }
 }

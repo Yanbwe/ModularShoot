@@ -10,7 +10,7 @@ import org.yanbwe.modularshoot.trait.RemoveReason;
 
 /**
  * Evicts every bullet from a dimension's {@link BulletManager} when that
- * dimension unloads (设计文档 §维度卸载移除, K5).
+ * dimension unloads.
  *
  * <p>{@link BulletManager} stores per-dimension instances in a
  * {@link java.util.WeakHashMap} keyed by {@link Level}; when a dimension

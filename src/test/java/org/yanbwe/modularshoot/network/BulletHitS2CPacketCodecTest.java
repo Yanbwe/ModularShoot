@@ -40,7 +40,7 @@ class BulletHitS2CPacketCodecTest {
     void roundTripEntityHitKeepsPositiveEntityId() {
         BulletHitS2CPacket packet = new BulletHitS2CPacket(
                 1001, 12.5, 64.0, -30.25, HitType.ENTITY, 424242,
-                ResourceLocation.parse("modularshoot:hit_entity"));
+                ResourceLocation.parse("modularshoot:hit_entity"), true);
 
         BulletHitS2CPacket out = roundTrip(packet);
 
@@ -51,12 +51,13 @@ class BulletHitS2CPacketCodecTest {
         assertEquals(HitType.ENTITY, out.hitType());
         assertEquals(424242, out.hitEntityId(), "positive entity id survives the conditional varint");
         assertEquals(ResourceLocation.parse("modularshoot:hit_entity"), out.soundId());
+        assertEquals(true, out.kill(), "the kill flag survives the round trip");
     }
 
     @Test
     void roundTripNonEntityHitRestoresNoEntitySentinel() {
         BulletHitS2CPacket packet = new BulletHitS2CPacket(
-                1002, 1.0, 2.0, 3.0, HitType.BLOCK, BulletHitS2CPacket.NO_ENTITY, null);
+                1002, 1.0, 2.0, 3.0, HitType.BLOCK, BulletHitS2CPacket.NO_ENTITY, null, false);
 
         BulletHitS2CPacket out = roundTrip(packet);
 
@@ -65,12 +66,13 @@ class BulletHitS2CPacketCodecTest {
         assertEquals(BulletHitS2CPacket.NO_ENTITY, out.hitEntityId(),
                 "the -1 sentinel is not written as a varint; decode restores it from the absent flag");
         assertNull(out.soundId(), "null sound id survives as null");
+        assertEquals(false, out.kill());
     }
 
     @Test
     void roundTripPierceHit() {
         BulletHitS2CPacket packet = new BulletHitS2CPacket(
-                1003, -8.5, 100.0, 512.75, HitType.PIERCE, 77, null);
+                1003, -8.5, 100.0, 512.75, HitType.PIERCE, 77, null, false);
 
         BulletHitS2CPacket out = roundTrip(packet);
 
@@ -78,5 +80,6 @@ class BulletHitS2CPacketCodecTest {
         assertEquals(HitType.PIERCE, out.hitType());
         assertEquals(77, out.hitEntityId());
         assertNull(out.soundId());
+        assertEquals(false, out.kill());
     }
 }

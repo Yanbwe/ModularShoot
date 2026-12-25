@@ -23,12 +23,16 @@ import org.yanbwe.modularshoot.plugin.PluginTypeRegistry;
  *   <li>{@code tag -> List<pluginTypeId>} — plugin types carrying a tag.</li>
  * </ul>
  * After the one-time build, both queries are O(1) map lookups with no registry
- * scanning.</p>
+ * scanning.
  *
  * <p><b>Invalidation:</b> the index is rebuilt lazily whenever the registry
- * version (derived from the {@link net.minecraft.core.Registry} instances via
- * {@link TooltipCacheKey#registryVersion}) changes, i.e. after a datapack
- * reload. A stale registry's results are never served.</p>
+ * version (derived from the {@link net.minecraft.core.Registry} instances and
+ * the current {@link org.yanbwe.modularshoot.registry.DefinitionGeneration}
+ * via {@link TooltipCacheKey#registryVersion}) changes. A datapack reload
+ * swaps registry instances, while Java API registration/unregistration and
+ * provider refresh/unregistration advance the generation without swapping
+ * them; both kinds of change invalidate {@link #indexedRegistryVersion}. A
+ * stale index is never served.</p>
  */
 public final class PluginTooltipIndex {
 
@@ -69,6 +73,7 @@ public final class PluginTooltipIndex {
      * @param access the runtime registry view
      */
     private void ensureIndexed(RegistryAccess access) {
+        // registryVersion folds both registry identities and DefinitionGeneration.current().
         int version = TooltipCacheKey.registryVersion(access);
         if (version == indexedRegistryVersion) {
             return;

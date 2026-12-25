@@ -4,10 +4,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.resources.ResourceLocation;
 import org.junit.jupiter.api.Test;
-import org.yanbwe.modularshoot.ModularShootAPI;
+import org.yanbwe.modularshoot.api.ModularShootAPI;
+import org.yanbwe.modularshoot.registry.DefinitionGeneration;
+import org.yanbwe.modularshoot.registry.DefinitionSource;
+import org.yanbwe.modularshoot.registry.RegistrationHandle;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -16,23 +20,26 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Unit tests for the dynamic gun definition provider channel
- * (改进① 动态定义来源, 2026-08-10 探讨整理).
+ * Unit tests for the snapshot-only gun definition provider channel
+ * (改进① 动态定义来源).
  *
- * <p>查询顺序契约：Java API 注册 → 提供者 → 数据包注册表。测试仅依赖
- * {@link RegistryAccess#EMPTY}（无数据包注册表），因此"回退到数据包"
- * 的用例表现为 provider 返回空后 {@code getGun} 返回空（EMPTY 下数据包
- * 注册表不存在）。</p>
+ * <p>Contract: {@link GunDefinitionProvider#getDefinitions()} is the sole
+ * abstract method. The returned map is copied at registration, is enumerable
+ * through {@code getAllGunIds} and is re-read only by
+ * {@link RegistrationHandle#refresh()}. Lookup order is Java API then provider
+ * then datapack; within one source the registration made last wins. Tests
+ * depend only on {@link RegistryAccess#EMPTY}, so falling through the provider
+ * source resolves to empty when no datapack registry is present.</p>
  *
- * <p>静态状态隔离：每个用例注册的 provider 只响应唯一的测试 gunId
- * （uuid 后缀），不会命中其它测试类查询的 id（项目既有模式，见
- * {@code GunRegistryEnsureGunDataTest} 类 javadoc）。</p>
+ * <p>Static-state isolation: every provider registered here declares only a
+ * unique UUID-suffixed gun id and is withdrawn through its handle, so other
+ * test classes are unaffected.</p>
  */
 class GunDefinitionProviderTest {
 
     private static final RegistryAccess EMPTY = RegistryAccess.EMPTY;
 
-    /** 构造一个最小合法的 GunDefinition（仅 texture 必填）。 */
+    /** Builds a minimal valid GunDefinition (only texture is required). */
     private static GunDefinition minimalDef(String path) {
         return new GunDefinition(
                 Optional.empty(),
@@ -44,23 +51,93 @@ class GunDefinitionProviderTest {
                 Optional.empty(), Map.of(), Map.of(), Optional.empty());
     }
 
-    /** 生成唯一 gunId（静态状态隔离，见类 javadoc）。 */
+    /** Generates a unique gun id for static-state isolation. */
     private static ResourceLocation uniqueId(String discriminator) {
         return ResourceLocation.parse(
                 "mypack:provider_" + discriminator + "_" + UUID.randomUUID());
+    }
+
+    /** Definitions-only provider with mutable snapshot state for refresh tests. */
+    private static final class MutableGunProvider implements GunDefinitionProvider {
+        private Map<ResourceLocation, GunDefinition> definitions;
+        private boolean fail;
+
+        MutableGunProvider(Map<ResourceLocation, GunDefinition> definitions) {
+            this.definitions = definitions;
+        }
+
+        @Override
+        public Map<ResourceLocation, GunDefinition> getDefinitions() {
+            if (fail) {
+                throw new IllegalStateException("provider refresh exploded");
+            }
+            return definitions;
+        }
     }
 
     @Test
     void providerProvidesDefinition() {
         ResourceLocation id = uniqueId("provide");
         GunDefinition provided = minimalDef("provided");
-        GunRegistry.registerGunDefinitionProvider(providerId ->
-                providerId.equals(id) ? Optional.of(provided) : Optional.empty());
+        RegistrationHandle handle = GunRegistry.registerGunDefinitionProvider(() -> Map.of(id, provided));
+        try {
+            Optional<GunDefinition> result = GunRegistry.getGun(EMPTY, id);
 
-        Optional<GunDefinition> result = GunRegistry.getGun(EMPTY, id);
+            assertTrue(result.isPresent(), "a definitions-only provider must resolve its declared gunId");
+            assertSame(provided, result.get(), "the provider's own definition instance is returned");
+            assertEquals(DefinitionSource.PROVIDER,
+                    GunRegistry.getGunDefinition(EMPTY, id).orElseThrow().source());
+            assertTrue(GunRegistry.getAllGunIds(EMPTY, DefinitionSource.PROVIDER).contains(id),
+                    "snapshot providers are enumerable by source");
+        } finally {
+            assertTrue(handle.unregister());
+        }
+        assertTrue(GunRegistry.getGun(EMPTY, id).isEmpty());
+    }
 
-        assertTrue(result.isPresent(), "提供者声明的 gunId 必须被解析");
-        assertSame(provided, result.get(), "必须返回提供者提供的同一实例");
+    @Test
+    void snapshotIsCopiedAtRegistrationAndRereadOnlyByRefresh() {
+        ResourceLocation id = uniqueId("snapshot_copy");
+        GunDefinition initial = minimalDef("snapshot_initial");
+        GunDefinition replacement = minimalDef("snapshot_replacement");
+        AtomicReference<Map<ResourceLocation, GunDefinition>> source =
+                new AtomicReference<>(Map.of(id, initial));
+        RegistrationHandle handle = GunRegistry.registerGunDefinitionProvider(source::get);
+        try {
+            source.set(Map.of(id, replacement));
+            assertSame(initial, GunRegistry.getGun(EMPTY, id).orElseThrow(),
+                    "provider state changes are not observed before refresh");
+
+            long beforeRefresh = DefinitionGeneration.current();
+            assertTrue(handle.refresh(), "a snapshot provider is refreshable");
+            assertTrue(DefinitionGeneration.current() > beforeRefresh, "successful refresh advances the generation");
+            assertSame(replacement, GunRegistry.getGun(EMPTY, id).orElseThrow(),
+                    "refresh re-reads the provider's definitions");
+        } finally {
+            assertTrue(handle.unregister());
+        }
+    }
+
+    @Test
+    void failingRefreshKeepsPreviousSnapshot() {
+        ResourceLocation id = uniqueId("refresh_failure");
+        GunDefinition initial = minimalDef("refresh_initial");
+        GunDefinition replacement = minimalDef("refresh_replacement");
+        MutableGunProvider provider = new MutableGunProvider(Map.of(id, initial));
+        RegistrationHandle handle = GunRegistry.registerGunDefinitionProvider(provider);
+        try {
+            provider.fail = true;
+            assertFalse(handle.refresh(), "a throwing refresh reports failure");
+            assertSame(initial, GunRegistry.getGun(EMPTY, id).orElseThrow(),
+                    "the previous snapshot stays active after a failed refresh");
+
+            provider.fail = false;
+            provider.definitions = Map.of(id, replacement);
+            assertTrue(handle.refresh());
+            assertSame(replacement, GunRegistry.getGun(EMPTY, id).orElseThrow());
+        } finally {
+            assertTrue(handle.unregister());
+        }
     }
 
     @Test
@@ -68,86 +145,93 @@ class GunDefinitionProviderTest {
         ResourceLocation id = uniqueId("priority");
         GunDefinition javaApiDef = minimalDef("java_api");
         GunDefinition providerDef = minimalDef("provider");
-        GunRegistry.registerGun(id, javaApiDef);
-        GunRegistry.registerGunDefinitionProvider(providerId ->
-                providerId.equals(id) ? Optional.of(providerDef) : Optional.empty());
+        RegistrationHandle javaHandle = GunRegistry.registerGun(id, javaApiDef);
+        RegistrationHandle providerHandle = GunRegistry.registerGunDefinitionProvider(() -> Map.of(id, providerDef));
+        try {
+            Optional<GunDefinition> result = GunRegistry.getGun(EMPTY, id);
 
-        Optional<GunDefinition> result = GunRegistry.getGun(EMPTY, id);
-
-        assertTrue(result.isPresent(), "Java API 注册 + 提供者同时存在时必须可解析");
-        assertSame(javaApiDef, result.get(), "Java API 注册必须优先于提供者");
+            assertTrue(result.isPresent(), "both the Java API definition and the provider are resolvable");
+            assertSame(javaApiDef, result.get(), "Java API registration takes priority over a provider");
+            assertSame(providerDef, GunRegistry.getGun(EMPTY, id, DefinitionSource.PROVIDER).orElseThrow());
+        } finally {
+            assertTrue(providerHandle.unregister());
+            assertTrue(javaHandle.unregister());
+        }
     }
 
     @Test
     void providerEmptyFallsThrough() {
         ResourceLocation id = uniqueId("fallthrough");
-        GunRegistry.registerGunDefinitionProvider(providerId -> Optional.empty());
+        RegistrationHandle handle = GunRegistry.registerGunDefinitionProvider(Map::of);
+        try {
+            Optional<GunDefinition> result = GunRegistry.getGun(EMPTY, id);
 
-        Optional<GunDefinition> result = GunRegistry.getGun(EMPTY, id);
-
-        assertTrue(result.isEmpty(),
-                "提供者返回空时必须回退下一来源（EMPTY 无数据包注册表 → 空）");
+            assertTrue(result.isEmpty(),
+                    "an empty provider snapshot falls through; EMPTY has no datapack registry");
+            assertFalse(GunRegistry.getAllGunIds(EMPTY, DefinitionSource.PROVIDER).contains(id));
+        } finally {
+            assertTrue(handle.unregister());
+        }
     }
 
     @Test
-    void firstNonEmptyProviderWinsInRegistrationOrder() {
+    void lastProviderWinsInRegistrationOrder() {
         ResourceLocation id = uniqueId("order");
         GunDefinition first = minimalDef("first");
         GunDefinition second = minimalDef("second");
-        // Both providers respond to the same id; the earlier-registered one wins.
-        GunRegistry.registerGunDefinitionProvider(providerId ->
-                providerId.equals(id) ? Optional.of(first) : Optional.empty());
-        GunRegistry.registerGunDefinitionProvider(providerId ->
-                providerId.equals(id) ? Optional.of(second) : Optional.empty());
+        RegistrationHandle firstHandle = GunRegistry.registerGunDefinitionProvider(() -> Map.of(id, first));
+        RegistrationHandle secondHandle = GunRegistry.registerGunDefinitionProvider(() -> Map.of(id, second));
+        try {
+            Optional<GunDefinition> result = GunRegistry.getGun(EMPTY, id);
 
-        Optional<GunDefinition> result = GunRegistry.getGun(EMPTY, id);
-
-        assertTrue(result.isPresent(), "注册序在前的非空提供者必须胜出");
-        assertSame(first, result.get(), "返回第一个非空提供者的定义");
+            assertTrue(result.isPresent(), "the later of two providers declaring the same id resolves");
+            assertSame(second, result.get(), "the provider registered last wins within the provider source");
+        } finally {
+            assertTrue(secondHandle.unregister());
+            assertTrue(firstHandle.unregister());
+        }
     }
 
     @Test
-    void emptyFirstProviderFallsThroughToNextProvider() {
+    void emptyEarlierProviderFallsThroughToLaterProvider() {
         ResourceLocation id = uniqueId("order_fallthrough");
         GunDefinition def = minimalDef("second_wins");
-        GunRegistry.registerGunDefinitionProvider(providerId -> Optional.empty());
-        GunRegistry.registerGunDefinitionProvider(providerId ->
-                providerId.equals(id) ? Optional.of(def) : Optional.empty());
+        RegistrationHandle emptyHandle = GunRegistry.registerGunDefinitionProvider(Map::of);
+        RegistrationHandle defHandle = GunRegistry.registerGunDefinitionProvider(() -> Map.of(id, def));
+        try {
+            Optional<GunDefinition> result = GunRegistry.getGun(EMPTY, id);
 
-        Optional<GunDefinition> result = GunRegistry.getGun(EMPTY, id);
-
-        assertTrue(result.isPresent(), "前序提供者返回空时必须由后序提供者接手");
-        assertSame(def, result.get());
+            assertTrue(result.isPresent(), "an empty earlier snapshot is skipped in favour of a later provider");
+            assertSame(def, result.get());
+        } finally {
+            assertTrue(defHandle.unregister());
+            assertTrue(emptyHandle.unregister());
+        }
     }
 
     @Test
-    void nullProviderResultTreatedAsEmpty() {
-        ResourceLocation id = uniqueId("null_result");
-        GunDefinition def = minimalDef("after_null");
-        GunRegistry.registerGunDefinitionProvider(providerId -> null);
-        GunRegistry.registerGunDefinitionProvider(providerId ->
-                providerId.equals(id) ? Optional.of(def) : Optional.empty());
-
-        Optional<GunDefinition> result = GunRegistry.getGun(EMPTY, id);
-
-        assertTrue(result.isPresent(), "null 结果必须按空处理并回退下一来源");
-        assertSame(def, result.get());
+    void nullDefinitionMapIsRejectedAtRegistration() {
+        GunDefinitionProvider nullMap = () -> null;
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                () -> GunRegistry.registerGunDefinitionProvider(nullMap),
+                "a null snapshot map must be rejected at the boundary");
+        assertTrue(error.getMessage().contains("null definition map"));
+        assertFalse(GunRegistry.getGunDefinitionProviders().contains(nullMap),
+                "a rejected provider must not be registered");
     }
 
     @Test
-    void throwingProviderIsSwallowedAndFallsThrough() {
+    void throwingProviderIsRejectedAtRegistration() {
         ResourceLocation id = uniqueId("throwing");
-        GunDefinition def = minimalDef("after_throwing");
-        GunRegistry.registerGunDefinitionProvider(providerId -> {
+        GunDefinitionProvider throwing = () -> {
             throw new IllegalStateException("provider exploded");
-        });
-        GunRegistry.registerGunDefinitionProvider(providerId ->
-                providerId.equals(id) ? Optional.of(def) : Optional.empty());
-
-        Optional<GunDefinition> result = GunRegistry.getGun(EMPTY, id);
-
-        assertTrue(result.isPresent(), "抛异常的提供者必须被吞掉并回退下一来源");
-        assertSame(def, result.get());
+        };
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                () -> GunRegistry.registerGunDefinitionProvider(throwing),
+                "a provider that throws while supplying its initial snapshot is rejected");
+        assertTrue(error.getMessage().contains("failed to supply its initial snapshot"));
+        assertFalse(GunRegistry.getGunDefinitionProviders().contains(throwing));
+        assertTrue(GunRegistry.getGun(EMPTY, id).isEmpty());
     }
 
     @Test
@@ -159,49 +243,56 @@ class GunDefinitionProviderTest {
 
     @Test
     void unregisteredIdStaysEmptyWithoutProviders() {
-        // 回归：不注册任何 provider 时 getGun 行为与现状一致。
+        // Regression: getGun behaviour is unchanged when no provider declares the id.
         ResourceLocation id = uniqueId("regression");
 
         Optional<GunDefinition> result = GunRegistry.getGun(EMPTY, id);
 
-        assertTrue(result.isEmpty(), "未注册 id 必须返回空（无 provider、无数据包注册表）");
+        assertTrue(result.isEmpty(), "an undeclared id resolves to empty (no provider, no datapack registry)");
     }
 
     @Test
-    void providerSkippedForUnrelatedIds() {
+    void providerDoesNotAnswerUndeclaredIds() {
         ResourceLocation registeredId = uniqueId("related");
         ResourceLocation otherId = uniqueId("other");
         GunDefinition def = minimalDef("related");
-        GunRegistry.registerGunDefinitionProvider(providerId ->
-                providerId.equals(registeredId) ? Optional.of(def) : Optional.empty());
+        RegistrationHandle handle = GunRegistry.registerGunDefinitionProvider(() -> Map.of(registeredId, def));
+        try {
+            Optional<GunDefinition> result = GunRegistry.getGun(EMPTY, otherId);
 
-        Optional<GunDefinition> result = GunRegistry.getGun(EMPTY, otherId);
-
-        assertTrue(result.isEmpty(), "提供者不得响应未声明的 gunId");
+            assertTrue(result.isEmpty(), "a snapshot provider must not answer ids outside its map");
+            assertSame(def, GunRegistry.getGun(EMPTY, registeredId).orElseThrow());
+        } finally {
+            assertTrue(handle.unregister());
+        }
     }
 
     @Test
     void providerListViewExposesRegisteredProviders() {
-        GunDefinitionProvider p = providerId -> Optional.empty();
-        GunRegistry.registerGunDefinitionProvider(p);
+        GunDefinitionProvider p = Map::of;
+        RegistrationHandle handle = GunRegistry.registerGunDefinitionProvider(p);
+        try {
+            List<GunDefinitionProvider> view = GunRegistry.getGunDefinitionProviders();
 
-        List<GunDefinitionProvider> view = GunRegistry.getGunDefinitionProviders();
-
-        assertTrue(view.contains(p), "注册视图必须包含已注册的提供者");
-        assertThrows(UnsupportedOperationException.class, () -> view.add(p),
-                "视图必须为不可变快照");
+            assertTrue(view.contains(p), "the registration view contains the registered provider");
+            assertThrows(UnsupportedOperationException.class, () -> view.add(p),
+                    "the view is an immutable snapshot");
+        } finally {
+            assertTrue(handle.unregister());
+        }
+        assertFalse(GunRegistry.getGunDefinitionProviders().contains(p));
     }
 
     @Test
     void facadeRegistersProvider() {
         ResourceLocation id = uniqueId("facade");
         GunDefinition def = minimalDef("facade");
-        ModularShootAPI.registerGunDefinitionProvider(providerId ->
-                providerId.equals(id) ? Optional.of(def) : Optional.empty());
+        ModularShootAPI.registerGunDefinitionProvider(() -> Map.of(id, def));
 
         Optional<GunDefinition> result = GunRegistry.getGun(EMPTY, id);
 
-        assertTrue(result.isPresent(), "门面注册的提供者必须生效");
-        assertSame(def, result.get(), "必须返回门面注册提供者的定义");
+        assertTrue(result.isPresent(), "a provider registered through the facade resolves");
+        assertSame(def, result.get(), "the facade forwards the provider's definition unchanged");
+        assertTrue(GunRegistry.getAllGunIds(EMPTY, DefinitionSource.PROVIDER).contains(id));
     }
 }

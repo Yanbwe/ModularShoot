@@ -20,7 +20,7 @@ import org.yanbwe.modularshoot.registry.gun.GunRegistry;
 
 /**
  * Tag-intersection matching and automatic plugin-category selection algorithm
- * used by the install pipeline (设计文档 §系统四 安装/拆卸 API).
+ * used by the install pipeline.
  *
  * <p>A plugin is installable into a gun's category slot when the plugin's tag
  * set and the category's tag set <strong>intersect</strong> (share at least one
@@ -33,14 +33,13 @@ import org.yanbwe.modularshoot.registry.gun.GunRegistry;
  * <p>Matching is pure set intersection: {@code pluginTags ∩ typeTags ≠ ∅}.
  * Either set being empty produces no match — a plugin with no tags cannot be
  * installed on any gun, and a category with no tags can never receive any
- * plugin (设计文档 lines 382, 398). The framework logs a {@code WARN} at
+ * plugin. The framework logs a {@code WARN} at
  * registration time for such entries but does not block registration; this
  * service simply treats empty tag sets as non-matching.</p>
  *
  * <h2>Automatic category selection</h2>
  * <p>When a plugin matches more than one category (and each has a free slot)
- * the candidates are ordered by a three-level tie-break (设计文档 lines
- * 481-485):
+ * the candidates are ordered by a three-level tie-break:
  * <ol>
  *   <li><b>Primary — tag count ascending.</b> A category with fewer tags is a
  *       stricter, more precise match and is preferred over a broader one.</li>
@@ -57,16 +56,13 @@ import org.yanbwe.modularshoot.registry.gun.GunRegistry;
  * <p>For a category {@code typeId} on a gun, the free slot count is
  * {@code effectiveCapacity − installedCount}, where
  * {@code effectiveCapacity} is the gun's <em>effective</em> slot count
- * (设计规格 §adds_slots 槽位扩展: the gun definition's base {@code slots}
- * value plus the sum of every installed plugin's {@code adds_slots}
- * contribution — see {@link EffectiveSlotService#aggregateSlots}) and
+ *  and
  * {@code installedCount} is the number of already-installed plugin instances
  * whose persisted {@code installedTypeId} equals {@code typeId}. The
  * categories considered are the effective key set (gun base keys ∪ installed
  * plugins' {@code adds_slots} keys), so a slot-adding plugin can create a
  * slot type the gun never declared and that type becomes matchable once
- * installed. A category is a candidate only when the free count is positive
- * (设计文档 line 479).</p>
+ * installed. A category is a candidate only when the free count is positive.</p>
  *
  * <p>All methods are static utility methods; the class is not instantiable.
  * The two core algorithms ({@link #tagsIntersect} and
@@ -99,7 +95,7 @@ public final class PluginMatchingService {
      *
      * <p>This is the core matching predicate: a plugin may install into a
      * category when their tag sets intersect. Either set being empty yields
-     * {@code false} — empty tags never match (设计文档 lines 382, 398).</p>
+     * {@code false} — empty tags never match.</p>
      *
      * @param pluginTags the plugin's tag set; empty means no match
      * @param typeTags   the category's tag set; empty means no match
@@ -117,7 +113,7 @@ public final class PluginMatchingService {
      * Selects the best category from a list of matching candidates, honouring
      * an optional preferred-type hint, and returns its registry id.
      *
-     * <p><strong>Preferred-type hint (设计草案 插件安装优先种类).</strong> When
+     * <p><strong>Preferred-type hint.</strong> When
      * {@code preferredTypeId} is non-null and is present among the candidates
      * (i.e. the hinted category matches by tag intersection <em>and</em> has a
      * free slot), it is selected directly and the auto-selection below is
@@ -129,7 +125,7 @@ public final class PluginMatchingService {
      * legitimate category. A {@code null} hint behaves exactly like the
      * original algorithm.</p>
      *
-     * <p>Auto-selection ordering (设计文档 lines 481-485):
+     * <p>Auto-selection ordering:
      * <ol>
      *   <li>tag count ascending — fewer tags is a stricter match;</li>
      *   <li>priority descending — higher category priority wins on tag-count
@@ -212,8 +208,7 @@ public final class PluginMatchingService {
      * ({@link EffectiveSlotService#aggregateSlots}: gun base plus every
      * installed plugin's {@code adds_slots} contribution) and
      * {@code installedCount} is the number of installed plugin instances whose
-     * persisted {@code installedTypeId} equals {@code typeId} (设计文档 line
-     * 479). Only categories with a positive free count are returned.</p>
+     * persisted {@code installedTypeId} equals {@code typeId}. Only categories with a positive free count are returned.</p>
      *
      * @param gun           the gun item stack to inspect
      * @param pluginId      the plugin definition id to match against
@@ -241,7 +236,7 @@ public final class PluginMatchingService {
         List<TypeMatch> result = new ArrayList<>();
         // Iterate the effective slot key set (gun base ∪ installed plugins'
         // adds_slots) so a plugin can create a slot type the gun never
-        // declared and have that type matched (设计规格 §adds_slots 槽位扩展).
+        // declared and have that type matched.
         Map<ResourceLocation, Integer> effective = EffectiveSlotService.aggregateSlots(
                 gunDef.get(), EffectiveSlotService.resolveDefs(installed, registryAccess));
         for (ResourceLocation typeId : effective.keySet()) {
@@ -272,6 +267,23 @@ public final class PluginMatchingService {
      * @param typeId    the category id to check
      * @return {@code true} when the installed count is below the capacity
      */
+    /** Returns whether any declared type matches the plugin tags, ignoring slot capacity. */
+    public static boolean hasTagMatchingType(ItemStack gun, ResourceLocation pluginId, RegistryAccess registryAccess) {
+        GunData gunData = gun.get(ModularShootDataComponents.GUN_DATA.get());
+        if (gunData == null) { return false; }
+        Optional<GunDefinition> gunDef = GunRegistry.getGun(registryAccess, gunData.gunId());
+        Optional<PluginDefinition> pluginDef = PluginRegistry.getPlugin(registryAccess, pluginId);
+        if (gunDef.isEmpty() || pluginDef.isEmpty()) { return false; }
+        Set<ResourceLocation> pluginTags = new HashSet<>(pluginDef.get().tags());
+        Map<ResourceLocation, Integer> effective = EffectiveSlotService.aggregateSlots(
+                gunDef.get(), EffectiveSlotService.resolveDefs(gunData.installedPlugins(), registryAccess));
+        for (ResourceLocation typeId : effective.keySet()) {
+            Optional<PluginTypeDefinition> typeDef = PluginTypeRegistry.getPluginType(registryAccess, typeId);
+            if (typeDef.isPresent() && tagsIntersect(pluginTags, new HashSet<>(typeDef.get().tags()))) { return true; }
+        }
+        return false;
+    }
+
     private static boolean hasFreeSlot(
             Map<ResourceLocation, Integer> effective,
             List<PluginInstance> installed, ResourceLocation typeId) {

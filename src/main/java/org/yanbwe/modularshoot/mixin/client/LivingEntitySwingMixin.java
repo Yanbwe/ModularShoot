@@ -9,7 +9,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-import org.yanbwe.modularshoot.ModularShootAPI;
+import org.yanbwe.modularshoot.api.ModularShootAPI;
 
 /**
  * Client-side Mixin that suppresses the vanilla arm-swing animation when the

@@ -20,7 +20,7 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
-import net.neoforged.neoforge.registries.DeferredHolder;
+import org.yanbwe.modularshoot.support.TestRegistryAccess;
 import org.junit.jupiter.api.Test;
 import org.yanbwe.modularshoot.component.GunData;
 import org.yanbwe.modularshoot.component.ModularShootDataComponents;
@@ -34,7 +34,6 @@ import org.yanbwe.modularshoot.registry.gun.TextureScaleMode;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * Cache tests for {@link PluginExtraValueService} (计划 §阶段 1 / 任务 1.3).
@@ -59,27 +58,10 @@ class PluginExtraValueCacheTest {
     private static final ResourceLocation RARITY = ResourceLocation.parse("raritycore:rarity");
 
     static {
-        net.neoforged.fml.loading.LoadingModList.of(
-                List.of(), List.of(), List.of(), List.of(), Map.of());
-        net.minecraft.SharedConstants.setVersion(net.minecraft.DetectedVersion.BUILT_IN);
-        net.minecraft.server.Bootstrap.bootStrap();
+        TestRegistryAccess.create();
+        TestRegistryAccess.ensureComponentsRegistered();
     }
 
-    private static boolean bindGunDataHolder() {
-        try {
-            Field holderField = DeferredHolder.class.getDeclaredField("holder");
-            holderField.setAccessible(true);
-            DataComponentType<GunData> gunType = new DataComponentType.Builder<GunData>()
-                    .persistent(GunData.CODEC).build();
-            holderField.set(ModularShootDataComponents.GUN_DATA, Holder.direct(gunType));
-            return true;
-        } catch (Exception e) {
-            System.err.println("[PluginExtraValueCacheTest] DeferredHolder bind failed: " + e);
-            return false;
-        }
-    }
-
-    private static final boolean GUN_DATA_BOUND = bindGunDataHolder();
 
     // ---- Counting infrastructure ------------------------------------------
 
@@ -147,7 +129,6 @@ class PluginExtraValueCacheTest {
 
     @Test
     void sameStackAndRegistryReturnsCachedSumsWithoutParsingPluginsAgain() {
-        assumeTrue(GUN_DATA_BOUND, "GUN_DATA DeferredHolder 未绑定，组件用例跳过（见类 javadoc 桥接说明）");
         GunRegistry.registerGun(GUN_ID, gunWithExtraValues(Map.of(RARITY, 10.0)));
         MappedRegistry<PluginDefinition> pluginRegistry = new MappedRegistry<>(
                 ModularShootRegistries.PLUGINS_KEY, Lifecycle.stable());
@@ -178,7 +159,6 @@ class PluginExtraValueCacheTest {
 
     @Test
     void modifierVersionChangeInvalidatesExtraValueCache() {
-        assumeTrue(GUN_DATA_BOUND, "GUN_DATA DeferredHolder 未绑定，组件用例跳过（见类 javadoc 桥接说明）");
         GunRegistry.registerGun(GUN_ID, gunWithExtraValues(Map.of(RARITY, 10.0)));
         MappedRegistry<PluginDefinition> pluginRegistry = new MappedRegistry<>(
                 ModularShootRegistries.PLUGINS_KEY, Lifecycle.stable());

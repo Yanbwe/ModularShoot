@@ -14,8 +14,7 @@ import org.yanbwe.modularshoot.util.GunRecognition;
 
 /**
  * Fires {@link GunRightClickEvent} when a player right-clicks while holding a
- * gun in the main hand and no container GUI is open (设计文档 §右键 API,
- * lines 827-849).
+ * gun in the main hand and no container GUI is open.
  *
  * <p>The framework provides no default right-click (use) behavior for guns.
  * This handler is purely an extension point: it translates NeoForge's
@@ -223,7 +222,7 @@ public final class RightClickHandler {
      * <p>The framework performs no action after posting, regardless of whether
      * the event is canceled. Canceling only prevents subsequent handlers in
      * the same bus dispatch from receiving the event; the framework itself has
-     * no default right-click behavior to suppress (设计文档 §右键 API).</p>
+     * no default right-click behavior to suppress.</p>
      *
      * @param player the player right-clicking the gun
      * @param gun    the gun {@link ItemStack} in the player's main hand

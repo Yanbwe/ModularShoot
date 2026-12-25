@@ -11,7 +11,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.ItemStack;
-import org.yanbwe.modularshoot.ModularShootAPI;
+import org.yanbwe.modularshoot.api.ModularShootAPI;
 import org.yanbwe.modularshoot.component.PluginInstance;
 
 /**
@@ -19,10 +19,10 @@ import org.yanbwe.modularshoot.component.PluginInstance;
  * the executor's main-hand gun.
  *
  * <p>For each {@link PluginInstance} the command reports the plugin definition
- * id, the install-time category id, the stable instance uuid and the lock
- * state. When the main hand does not hold a gun, or when the gun carries no
- * plugins, a notice is sent and the command exits cleanly without crashing
- * (设计文档 §调试命令).</p>
+ * id, the slot type it occupies, the instance uuid used by
+ * {@code plugin uninstall}/{@code plugin lock}, and the lock state. When the
+ * main hand does not hold a gun, or when the gun carries no
+ * plugins, a notice is sent and the command exits cleanly without crashing.</p>
  */
 public final class PluginsSubcommand {
 
@@ -66,10 +66,16 @@ public final class PluginsSubcommand {
         for (PluginInstance plugin : plugins) {
             root.append(formatPlugin(plugin));
         }
+        root.append(Component.literal("\n  ").withStyle(ChatFormatting.GRAY))
+                .append(Component.translatable("modularshoot.command.plugins_hint").withStyle(ChatFormatting.GRAY));
         return root;
     }
 
-    /** Formats a single plugin instance as a coloured one-line entry. */
+    /**
+     * Formats a single plugin instance: plugin id and slot type on the first
+     * line, then the instance uuid and lock state indented below it so the
+     * uuid is easy to copy into {@code plugin uninstall}/{@code plugin lock}.
+     */
     private static Component formatPlugin(PluginInstance plugin) {
         String lockKey = plugin.locked()
                 ? "modularshoot.command.plugin_locked"
@@ -77,11 +83,11 @@ public final class PluginsSubcommand {
         ChatFormatting lockStyle = plugin.locked() ? ChatFormatting.RED : ChatFormatting.GREEN;
         return Component.literal("\n  • ").withStyle(ChatFormatting.GRAY)
                 .append(Component.literal(plugin.pluginId().toString()).withStyle(ChatFormatting.WHITE))
-                .append(Component.literal("  [type: ").withStyle(ChatFormatting.DARK_GRAY))
-                .append(Component.literal(plugin.installedTypeId().toString()).withStyle(ChatFormatting.GRAY))
-                .append(Component.literal("]  [uuid: ").withStyle(ChatFormatting.DARK_GRAY))
-                .append(Component.literal(plugin.instanceUuid().toString()).withStyle(ChatFormatting.GRAY))
-                .append(Component.literal("]  ").withStyle(ChatFormatting.DARK_GRAY))
+                .append(Component.translatable("modularshoot.command.plugins_entry_type",
+                        plugin.installedTypeId().toString()).withStyle(ChatFormatting.GRAY))
+                .append(Component.translatable("modularshoot.command.plugins_entry_uuid",
+                        plugin.instanceUuid().toString()).withStyle(ChatFormatting.DARK_GRAY))
+                .append(Component.literal("  ").withStyle(ChatFormatting.GRAY))
                 .append(Component.translatable(lockKey).withStyle(lockStyle));
     }
 }

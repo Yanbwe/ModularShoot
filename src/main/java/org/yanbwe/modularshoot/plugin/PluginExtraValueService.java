@@ -12,6 +12,7 @@ import org.yanbwe.modularshoot.component.GunData;
 import org.yanbwe.modularshoot.component.ModularShootDataComponents;
 import org.yanbwe.modularshoot.component.PluginInstance;
 import org.yanbwe.modularshoot.degradation.PluginDegradationHandler;
+import org.yanbwe.modularshoot.registry.DefinitionGeneration;
 import org.yanbwe.modularshoot.registry.ModularShootRegistries;
 import org.yanbwe.modularshoot.registry.RegistryKeyedCache;
 import org.yanbwe.modularshoot.registry.gun.GunDefinition;
@@ -19,7 +20,7 @@ import org.yanbwe.modularshoot.registry.gun.GunRegistry;
 
 /**
  * Aggregates the {@code extra_values} extension fields declared by a gun
- * definition and its installed plugins (设计文档 §插件扩展注册字段).
+ * definition and its installed plugins.
  *
  * <p>The framework carries {@code extra_values} on gun and plugin definitions
  * purely as namespaced numeric data (e.g. {@code {"raritycore:rarity": 5.0}})
@@ -56,12 +57,30 @@ public final class PluginExtraValueService {
     private static final RegistryKeyedCache<ExtraValueKey, Map<ResourceLocation, Double>> GUN_EXTRA_CACHE =
             new RegistryKeyedCache<>();
 
-    /** Immutable key for the gun-stack aggregate (duplicates preserved). */
+    /**
+     * Returns cumulative hit/miss statistics of the derived extra-value cache.
+     * A hit reuses an entry for the same registry token and key (including
+     * the definition generation); a miss recomputes it.
+     *
+     * @return an immutable hit/miss snapshot
+     */
+    public static RegistryKeyedCache.Stats extraValueCacheStats() {
+        return GUN_EXTRA_CACHE.stats();
+    }
+
+    /**
+     * Immutable key for the gun-stack aggregate (duplicates preserved).
+     * {@code definitionGeneration} is the resolver generation at computation
+     * time: Java API registration/unregistration and provider refresh change
+     * the winning plugin definitions without replacing the datapack registry
+     * instance, so the generation is part of the key.
+     */
     private record ExtraValueKey(
             ResourceLocation gunId,
             int modifierVersion,
             List<ResourceLocation> pluginIds,
-            Map<ResourceLocation, Double> baseValues) {
+            Map<ResourceLocation, Double> baseValues,
+            long definitionGeneration) {
     }
 
     private PluginExtraValueService() {
@@ -163,7 +182,7 @@ public final class PluginExtraValueService {
         Map<ResourceLocation, Double> baseValues = GunRegistry.getGun(registryAccess, gunData.gunId())
                 .map(GunDefinition::extraValues)
                 .orElseGet(Map::of);
-        // 任务 1.3：相同 (ItemStack 内容, modifierVersion, Registry 实例) 的聚合
+        // 相同 (ItemStack 内容, modifierVersion, Registry 实例) 的聚合
         // 结果直接复用，不再从零解析全部插件定义。以 plugins Registry 实例为弱键
         // （reload 换实例即失效），键内投影有序 pluginId 列表（重复保留）+ 版本 +
         // 枪械基础值快照，覆盖安装/卸载/锁定/枪械定义变化。
@@ -174,7 +193,8 @@ public final class PluginExtraValueService {
                     gunData.gunId(),
                     gunData.modifierVersion(),
                     gunData.installedPlugins().stream().map(PluginInstance::pluginId).toList(),
-                    Map.copyOf(baseValues));
+                    Map.copyOf(baseValues),
+                    DefinitionGeneration.current());
             return GUN_EXTRA_CACHE.computeIfAbsent(pluginsRegistry, key,
                     () -> uncachedAggregate(gunData.installedPlugins(), baseValues, registryAccess));
         }

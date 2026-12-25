@@ -10,12 +10,14 @@ import org.slf4j.LoggerFactory;
 /**
  * Shared rate-limited {@code WARN} logger for state access errors.
  *
- * <p>State accessors ({@link GunState} and the future {@code PlayerState})
- * degrade gracefully on misuse: unregistered ids, wrong domain, and type
- * mismatches all yield a zero value (or a skipped write) instead of an
- * exception. To avoid log spam when a buggy caller repeats the same bad
+ * <p>State getters ({@link GunState} and {@link PlayerState}) degrade
+ * gracefully on misuse: unregistered ids, wrong domain, and type mismatches
+ * all yield a zero value instead of an exception. Typed writes and clears
+ * return a failed {@link org.yanbwe.modularshoot.api.ApiResult} with the
+ * corresponding {@link org.yanbwe.modularshoot.api.ApiErrorCode} and leave
+ * data unchanged. To avoid log spam when a buggy caller repeats the same bad
  * access every tick, each distinct state id is allowed at most one
- * {@code WARN} line per minute (设计文档 §错误处理).</p>
+ * {@code WARN} line per minute.</p>
  *
  * <p>The rate limiter is a {@link ConcurrentHashMap} keyed by the state id's
  * string form, storing the minute bucket of the last emitted warning. The
@@ -79,7 +81,7 @@ public final class StateWarnLogger {
 
     /**
      * Emits a rate-limited {@code WARN} for a stored NBT entry whose tag
-     * type does not match the registered {@link StateValueType} (审查 R4).
+     * type does not match the registered {@link StateValueType}.
      * The read path degrades to the zero value instead of throwing, so a
      * corrupted or retyped datapack entry cannot crash tooltip / render /
      * shooting reads.

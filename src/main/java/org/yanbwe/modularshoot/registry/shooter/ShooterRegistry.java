@@ -1,72 +1,46 @@
 package org.yanbwe.modularshoot.registry.shooter;
 
-import java.util.Collections;
-import java.util.HashSet;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.Level;
 import org.yanbwe.modularshoot.datapack.RegistrationCoordinator;
+import org.yanbwe.modularshoot.registry.DefinitionResolver;
+import org.yanbwe.modularshoot.registry.DefinitionSource;
 import org.yanbwe.modularshoot.registry.ModularShootRegistries;
-import org.yanbwe.modularshoot.registry.RegistryLookupCache;
+import org.yanbwe.modularshoot.registry.RegistrationHandle;
+import org.yanbwe.modularshoot.registry.ResolvedDefinition;
 
 /**
  * Query and registration API for the {@code modularshoot:shooters}
- * dynamic registry.
+ * definition space, backed by {@link DefinitionResolver}.
  *
- * <p>The shooter registry is a datapack-driven dynamic registry registered
- * via NeoForge's {@code DataPackRegistryEvent} (see
- * {@link ModularShootRegistries#SHOOTERS_KEY}). Its contents are populated
- * from datapack JSONs when a world is loaded and synced to clients on
- * connect; it is <strong>empty on the main menu</strong> (设计文档 §加载顺序).
- * Every query method therefore takes a {@link RegistryAccess} (or a
- * {@link Level} that provides one) so the caller supplies the correct
- * runtime view.</p>
+ * <p>The datapack source is the dynamic registry registered via NeoForge's
+ * {@code DataPackRegistryEvent} (see {@link ModularShootRegistries#SHOOTERS_KEY}).
+ * It is populated from {@code data/<namespace>/modularshoot/shooters/<id>.json}
+ * when a world is loaded and synced to clients on connect; it is
+ * <strong>empty on the main menu</strong>. Every query
+ * method therefore takes a {@link RegistryAccess} (or a {@link Level} that
+ * provides one) so the caller supplies the correct runtime view.</p>
  *
- * <p>This class supports two registration paths (设计文档 §注册冲突与覆盖):
- * <ul>
- *   <li><b>Datapack JSON</b> &mdash; entries loaded from
- *       {@code data/<namespace>/modularshoot/shooters/<id>.json} during world
- *       load or {@code /reload}. Handled automatically by NeoForge's
- *       {@code DataPackRegistryEvent}.</li>
- *   <li><b>Java API</b> &mdash; entries registered programmatically via
- *       {@link #registerShooter} during mod initialisation. Java-API-
- *       registered ids take priority over datapack entries with the same id;
- *       the framework's {@link RegistrationCoordinator} tracks every claimed
- *       id so that later datapack loads cannot override them (设计文档
- *       §注册冲突与覆盖, line 2289).</li>
- * </ul>
- *
- * <p>Because the dynamic registry is frozen after world load, Java-API-
- * registered entries are kept in an internal map and merged with the
- * datapack registry on every query. From the caller's perspective both
- * sources share the same logical registry. Java-API entries survive
- * {@code /reload} because they are not part of the per-world datapack
- * registry instance (设计文档 §注册冲突与覆盖).</p>
+ * <p>Three sources contribute shooter definitions, resolved with precedence
+ * {@code JAVA_API > PROVIDER > DATAPACK}; within one source the later
+ * registration wins. Every override is recorded as a {@code WARN} conflict
+ * in {@link org.yanbwe.modularshoot.datapack.ValidationReport#global()}.
+ * Java API registrations use {@link #registerShooter} and survive
+ * {@code /reload}; the resolver's provider channel is available for
+ * programmatic providers. Each mutation advances
+ * {@link org.yanbwe.modularshoot.registry.DefinitionGeneration}.</p>
  *
  * <p>All methods are static utility methods; the class is not instantiable.</p>
  */
 public final class ShooterRegistry {
 
-    /**
-     * Internal store of shooter definitions registered via the Java API.
-     *
-     * <p>Keyed by shooter id. Uses {@link ConcurrentHashMap} so that
-     * concurrent reads from query methods safely observe writes from the
-     * mod-init thread (设计文档 §注册表并发策略). Entries are stable for the
-     * lifetime of the process and are merged with the datapack registry on
-     * every query.</p>
-     */
-    private static final Map<ResourceLocation, ShooterDefinition> JAVA_API_SHOOTERS =
-            new ConcurrentHashMap<>();
-
-    /** Per-{@link net.minecraft.core.Registry} weak-reference datapack lookup cache. */
-    private static final RegistryLookupCache<ShooterDefinition> LOOKUP_CACHE =
-            new RegistryLookupCache<>();
+    /** Resolver kind backing every shooter query and enumeration of this class. */
+    private static final DefinitionResolver.Kind<ShooterDefinition> KIND = DefinitionResolver.SHOOTERS;
 
     private ShooterRegistry() {
     }
@@ -78,74 +52,80 @@ public final class ShooterRegistry {
      *
      * <p>Must be called during mod initialisation (before datapack loading
      * begins, i.e. in the mod constructor or
-     * {@code FMLCommonSetupEvent}). The registered id is marked with
-     * {@link RegistrationCoordinator#markJavaApiRegistered} so that any
-     * later datapack JSON attempting to register the same id is rejected
-     * with a {@code WARN} (设计文档 §注册冲突与覆盖, line 2289).</p>
+     * {@code FMLCommonSetupEvent}). Registration marks the id with
+     * {@link RegistrationCoordinator#markJavaApiRegistered}; the claim is
+     * released when the final handle for the id is unregistered. The
+     * definition takes priority over provider and datapack entries with the
+     * same id and every override is reported as a {@code WARN} conflict.</p>
      *
-     * <p>Java-API-registered entries are kept in an internal map and merged
-     * with the datapack registry on every query ({@link #getShooter},
-     * {@link #getAllShooterIds}). They survive {@code /reload} because they
-     * are not part of the per-world datapack registry instance.</p>
-     *
-     * <p>Re-registering the same id replaces the previous definition and is
-     * otherwise a no-op (the {@link RegistrationCoordinator} mark is
-     * idempotent).</p>
+     * <p>Java-API-registered entries are kept in the resolver and survive
+     * {@code /reload} because they are not part of the per-world datapack
+     * registry instance. Re-registering the same id replaces the previous
+     * definition: the earlier handle becomes inactive and the generation
+     * advances.</p>
      *
      * @param shooterId  the shooter definition id, e.g.
      *                   {@code modularshoot:bone_shooter}; must not be
      *                   {@code null}
      * @param definition the shooter definition; must not be {@code null}
+     * @return a registration handle; {@code unregister()} removes the
+     *         definition and advances the generation, repeated calls are
+     *         no-ops
      */
-    public static void registerShooter(ResourceLocation shooterId, ShooterDefinition definition) {
+    public static RegistrationHandle registerShooter(ResourceLocation shooterId, ShooterDefinition definition) {
         Objects.requireNonNull(shooterId, "shooterId");
         Objects.requireNonNull(definition, "definition");
-        JAVA_API_SHOOTERS.put(shooterId, definition);
-        RegistrationCoordinator.markJavaApiRegistered(ModularShootRegistries.SHOOTERS_KEY, shooterId);
+        return DefinitionResolver.registerJavaApi(KIND, shooterId, definition);
     }
 
     /**
      * Returns an unmodifiable snapshot of all shooter definitions registered
      * via the Java API.
      *
-     * <p>This is a read-only view of the internal Java-API store; it does
-     * <strong>not</strong> include datapack-registered entries. Intended for
-     * testing and for internal framework logic that needs to distinguish
-     * Java-API entries from datapack entries.</p>
+     * <p>This is a read-only view of the Java API source; it does
+     * <strong>not</strong> include provider or datapack entries.</p>
      *
      * @return an unmodifiable map of Java-API-registered shooter ids to
      *         definitions; empty when no shooters have been registered via
      *         the Java API
      */
     public static Map<ResourceLocation, ShooterDefinition> getJavaApiRegisteredShooters() {
-        return Collections.unmodifiableMap(JAVA_API_SHOOTERS);
+        return DefinitionResolver.getJavaApiDefinitions(KIND);
     }
 
     // ---- Query methods --------------------------------------------------
 
     /**
      * Looks up a shooter definition by id in the
-     * {@code modularshoot:shooters} registry.
+     * {@code modularshoot:shooters} definition space.
      *
-     * <p>Java-API-registered entries (via {@link #registerShooter}) take
-     * priority over datapack entries with the same id (设计文档
-     * §注册冲突与覆盖, line 2289). When the id is present in both sources the
-     * Java-API definition is returned.</p>
+     * <p>Resolution order is {@code JAVA_API > PROVIDER > DATAPACK}; within
+     * the provider source the provider registered last wins. A provider
+     * definition overrides a datapack entry with the same id and the override
+     * is recorded as a {@code WARN} conflict.</p>
      *
      * @param registryAccess the runtime registry view (from a loaded world)
      * @param shooterId      the shooter definition id, e.g.
      *                       {@code modularshoot:bone_shooter}
      * @return the matching {@link ShooterDefinition}, or
-     *         {@code Optional.empty()} when the registry is absent or the id
-     *         is not registered
+     *         {@code Optional.empty()} when no source knows the id
      */
     public static Optional<ShooterDefinition> getShooter(
             RegistryAccess registryAccess, ResourceLocation shooterId) {
-        final ShooterDefinition javaApiShooter = JAVA_API_SHOOTERS.get(shooterId);
-        if (javaApiShooter != null) {
-            return Optional.of(javaApiShooter);
-        }
-        return LOOKUP_CACHE.get(registryAccess, ModularShootRegistries.SHOOTERS_KEY, shooterId);
+        return DefinitionResolver.get(registryAccess, KIND, shooterId);
+    }
+
+    /**
+     * Looks up a shooter definition together with the source that supplied it.
+     *
+     * @param registryAccess the runtime registry view (from a loaded world)
+     * @param shooterId      the shooter definition id
+     * @return the resolved definition with its {@link DefinitionSource}, or
+     *         empty when no source knows the id
+     */
+    public static Optional<ResolvedDefinition<ShooterDefinition>> getShooterDefinition(
+            RegistryAccess registryAccess, ResourceLocation shooterId) {
+        return DefinitionResolver.resolve(registryAccess, KIND, shooterId);
     }
 
     /**
@@ -161,27 +141,28 @@ public final class ShooterRegistry {
     }
 
     /**
-     * Returns every registered shooter id in the
-     * {@code modularshoot:shooters} registry.
-     *
-     * <p>The returned set is the union of datapack-registered ids and
-     * Java-API-registered ids (via {@link #registerShooter}). When the same
-     * id appears in both sources it is included only once (Java-API takes
-     * priority at query time, see {@link #getShooter}).</p>
+     * Returns every known shooter id: the union of datapack, Java API and
+     * provider ids. When the same id appears in several sources it is
+     * included once.
      *
      * @param registryAccess the runtime registry view
      * @return an unmodifiable set of all shooter ids; an empty set when the
-     *         registry is absent (e.g. on the main menu) and no Java-API
-     *         entries have been registered
+     *         registry is absent and no other source knows any id
      */
     public static Set<ResourceLocation> getAllShooterIds(RegistryAccess registryAccess) {
-        final Set<ResourceLocation> datapackIds =
-                LOOKUP_CACHE.getAllIds(registryAccess, ModularShootRegistries.SHOOTERS_KEY);
-        if (JAVA_API_SHOOTERS.isEmpty()) {
-            return datapackIds;
-        }
-        final Set<ResourceLocation> allIds = new HashSet<>(datapackIds);
-        allIds.addAll(JAVA_API_SHOOTERS.keySet());
-        return Collections.unmodifiableSet(allIds);
+        return DefinitionResolver.getAllIds(registryAccess, KIND);
+    }
+
+    /**
+     * Returns the shooter ids contributed by one source only.
+     *
+     * @param registryAccess the runtime registry view (used for
+     *                       {@link DefinitionSource#DATAPACK})
+     * @param source         the source to enumerate
+     * @return an unmodifiable set of ids from that source
+     */
+    public static Set<ResourceLocation> getAllShooterIds(
+            RegistryAccess registryAccess, DefinitionSource source) {
+        return DefinitionResolver.getAllIds(registryAccess, KIND, source);
     }
 }

@@ -7,7 +7,7 @@ import org.jetbrains.annotations.Nullable;
 
 /**
  * Immutable result of a single bullet collision query along one tick's
- * flight step {@code [prevPos, curPos]} (设计文档 §子弹飞行与碰撞检测).
+ * flight step {@code [prevPos, curPos]}.
  *
  * <p>Encapsulates the <em>nearest</em> hit found along the step — either a
  * block, an entity, or nothing — together with the distance from the step's

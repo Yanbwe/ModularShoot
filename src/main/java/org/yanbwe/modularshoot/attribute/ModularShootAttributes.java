@@ -14,7 +14,7 @@ import org.yanbwe.modularshoot.ModularShoot;
  *
  * <p>All attributes use a vanilla base value of {@code 0}: a player holding no gun has zero
  * framework stats, and gun base values are applied through attribute modifiers rather than the
- * vanilla base. The "default values" from the design document live in the {@code attribute_meta}
+ * vanilla base. The default values declared by the framework live in the {@code attribute_meta}
  * metadata table (hot-reloadable) and are distinct from this vanilla base.
  *
  * <p>Every attribute is {@code syncable} so the client receives final values for tooltip display.

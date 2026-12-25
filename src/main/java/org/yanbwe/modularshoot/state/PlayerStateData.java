@@ -12,7 +12,7 @@ import org.jetbrains.annotations.Nullable;
 /**
  * Immutable holder for a player's per-player state map.
  *
- * <p>Stores the per-player state payload (设计文档 §三层归属 — per-player 域)
+ * <p>Stores the per-player state payload 
  * as a {@link CompoundTag} in the same entry format as
  * {@link org.yanbwe.modularshoot.component.GunData#state}: each state id is
  * a child compound keyed by the id's string form, containing a {@code "type"}
@@ -25,9 +25,9 @@ import org.jetbrains.annotations.Nullable;
  * {@link net.neoforged.neoforge.attachment.AttachmentType} (see
  * {@link ModularShootAttachmentTypes#PLAYER_STATE}), with {@link #CODEC}
  * for NBT serialisation. {@code copyOnDeath} is enabled on the attachment so
- * the payload survives respawn (设计文档 §持久化与同步 — per-player).</p>
+ * the payload survives respawn.</p>
  *
- * <p><strong>同步节流（任务 3.3）：</strong> the attachment is deliberately
+ * <p><strong>同步节流：</strong> the attachment is deliberately
  * <em>not</em> auto-synced (no {@code .sync(...)} handler). Client
  * synchronisation happens through
  * {@link org.yanbwe.modularshoot.network.PlayerStateS2CPacket}, which uses
@@ -152,7 +152,7 @@ public final class PlayerStateData {
      * {@code writeNbt} and reads it back with {@code readNbt}. A null read
      * (empty payload on the wire) yields an empty {@link PlayerStateData}.</p>
      *
-     * <p><strong>Usage (任务 3.3):</strong> no longer wired into the attachment's
+     * <p><strong>Usage:</strong> no longer wired into the attachment's
      * automatic {@code .sync(...)} (removed to enable throttling). It is reused
      * by {@link org.yanbwe.modularshoot.network.PlayerStateS2CPacket} for the
      * throttled manual sync channel.</p>

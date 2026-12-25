@@ -20,7 +20,7 @@ import org.yanbwe.modularshoot.registry.Trait;
  * {@code data/<namespace>/modularshoot/traits/<trait_id>.json}. The vanilla
  * datapack registry mechanism resolves the path and feeds the parsed JSON
  * element to {@link Trait#CODEC}; this class exposes the same decode step as
- * a reusable static method (设计文档 §自定义特性数据包JSON格式).</p>
+ * a reusable static method.</p>
  *
  * <p>All methods are pure: they have no side effects and do not touch any
  * registry. Post-load validation (checking internal consistency of a parsed
@@ -36,11 +36,11 @@ import org.yanbwe.modularshoot.registry.Trait;
  *   <li>{@code force_show} — optional tooltip flag, defaults to {@code false}</li>
 *   <li>{@code priority} — optional display priority, defaults to {@code 0}</li>
 *   <li>{@code visual_modifiers} — optional, list of visual modifiers that
-*       stack into a bullet's composed style when this trait is active
-*       (设计规格 §3 Trait.visualModifiers). Defaults to {@code empty}.
+*       stack into a bullet's composed style when this trait is active.
+* Defaults to {@code empty}.
 *       Unrecognised {@code "type"} keys decode to an
 *       {@link org.yanbwe.modularshoot.registry.gun.UnsupportedModifier}
-*       sentinel rather than failing the whole list (spec §5).</li>
+*       sentinel rather than failing the whole list.</li>
 * </ul>
  *
  * @see Trait#CODEC

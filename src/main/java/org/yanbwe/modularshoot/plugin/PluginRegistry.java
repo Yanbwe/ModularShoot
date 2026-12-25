@@ -1,51 +1,52 @@
 package org.yanbwe.modularshoot.plugin;
 
-import java.util.Collections;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.CopyOnWriteArrayList;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
-import org.yanbwe.modularshoot.ModularShoot;
 import org.yanbwe.modularshoot.component.ModularShootDataComponents;
 import org.yanbwe.modularshoot.component.PluginData;
 import org.yanbwe.modularshoot.datapack.RegistrationCoordinator;
 import org.yanbwe.modularshoot.item.ModularShootItems;
+import org.yanbwe.modularshoot.registry.DefinitionResolver;
+import org.yanbwe.modularshoot.registry.DefinitionSource;
 import org.yanbwe.modularshoot.registry.ModularShootRegistries;
-import org.yanbwe.modularshoot.registry.RegistryLookupCache;
+import org.yanbwe.modularshoot.registry.RegistrationHandle;
+import org.yanbwe.modularshoot.registry.ResolvedDefinition;
 
 /**
- * Query and factory API for the {@code modularshoot:plugins} dynamic registry.
+ * Query and factory API for the {@code modularshoot:plugins} definition
+ * space, backed by {@link DefinitionResolver}.
  *
- * <p>The plugin registry is a datapack-driven dynamic registry registered via
- * NeoForge's {@code DataPackRegistryEvent} (see
- * {@link ModularShootRegistries#PLUGINS_KEY}). Its contents are populated
- * automatically from datapack JSONs located at
- * {@code data/<namespace>/modularshoot/plugins/<id>.json} when a world is
- * loaded and synced to clients on connect; it is <strong>empty on the main
- * menu</strong> (设计文档 §加载顺序). Every query method therefore takes a
- * {@link RegistryAccess} (or a {@link Level} that provides one) so the caller
- * supplies the correct runtime view.</p>
+ * <p>The datapack source is the dynamic registry registered via NeoForge's
+ * {@code DataPackRegistryEvent} (see {@link ModularShootRegistries#PLUGINS_KEY}).
+ * It is populated from {@code data/<namespace>/modularshoot/plugins/<id>.json}
+ * when a world is loaded and synced to clients on connect; it is
+ * <strong>empty on the main menu</strong>. Every query
+ * method therefore takes a {@link RegistryAccess} (or a {@link Level} that
+ * provides one) so the caller supplies the correct runtime view.</p>
  *
- * <p>This class provides read access, {@link ItemStack} creation, and two
- * Java registration channels symmetric to the gun-side
- * {@link org.yanbwe.modularshoot.registry.gun.GunRegistry} (审查 E1 — the
- * former "deferred to M6" write API): {@link #registerPlugin} for static
- * definitions registered at mod initialisation, and
- * {@link #registerPluginDefinitionProvider} for definitions computed at
- * query time (programmatic loot affixes etc.).</p>
+ * <p>Three sources contribute plugin definitions, resolved with precedence
+ * {@code JAVA_API > PROVIDER > DATAPACK}; within one source the later
+ * registration wins. Every override is recorded as a {@code WARN} conflict
+ * in {@link org.yanbwe.modularshoot.datapack.ValidationReport#global()}.
+ * Java API registrations use {@link #registerPlugin}, providers use
+ * {@link #registerPluginDefinitionProvider}: every provider supplies an
+ * enumerable snapshot through
+ * {@link PluginDefinitionProvider#getDefinitions()}, copied at registration
+ * and re-read only on refresh. There is no query-time definition provider
+ * mode. Each mutation advances
+ * {@link org.yanbwe.modularshoot.registry.DefinitionGeneration}.</p>
  *
  * <p><strong>Note on empty tags:</strong> a plugin registered with an empty
  * {@code tags} list cannot match any category and therefore cannot be
  * installed on any gun; the registry loader emits a {@code WARN} for such
- * entries at registration time (设计文档 line 398). This validation is
+ * entries at registration time. This validation is
  * outside the Codec's responsibility and is enforced by the registration
  * layer, not by this query API.</p>
  *
@@ -56,107 +57,105 @@ import org.yanbwe.modularshoot.registry.RegistryLookupCache;
  * <p>All methods are static utility methods; the class is not instantiable.</p>
  */
 public final class PluginRegistry {
+
+    /** Resolver kind backing every plugin query and enumeration of this class. */
+    private static final DefinitionResolver.Kind<PluginDefinition> KIND = DefinitionResolver.PLUGINS;
+
     private PluginRegistry() {
     }
 
-    /**
-     * Internal store of plugin definitions registered via the Java API
-     * ({@link #registerPlugin}, 审查 E1). Keyed by plugin id; merged with
-     * the datapack registry on every query, with Java-API entries taking
-     * priority (与枪械侧 JAVA_API_GUNS 语义一致).
-     */
-    private static final Map<ResourceLocation, PluginDefinition> JAVA_API_PLUGINS =
-            new ConcurrentHashMap<>();
+    // ---- Java API registration -----------------------------------------
 
     /**
-     * Registered dynamic definition providers, queried in registration
-     * order between the Java API map and the datapack registry (审查 E1,
-     * mirrors {@code GunRegistry#DEFINITION_PROVIDERS}).
-     */
-    private static final List<PluginDefinitionProvider> DEFINITION_PROVIDERS =
-            new CopyOnWriteArrayList<>();
-
-    /** Per-{@link net.minecraft.core.Registry} weak-reference lookup cache. */
-    private static final RegistryLookupCache<PluginDefinition> LOOKUP_CACHE =
-            new RegistryLookupCache<>();
-
-    // ---- Java API registration (审查 E1) ------------------------------
-
-    /**
-     * Registers a plugin definition via the Java API (审查 E1).
+     * Registers a plugin definition via the Java API.
      *
      * <p>Must be called during mod initialisation (before datapack loading
-     * begins). The registered id is marked with
-     * {@link RegistrationCoordinator#markJavaApiRegistered} so that any
-     * later datapack JSON attempting to register the same id is rejected
-     * with a {@code WARN} (设计文档 §注册冲突与覆盖).</p>
+     * begins). Registration marks the id with
+     * {@link RegistrationCoordinator#markJavaApiRegistered}; the claim is
+     * released when the final handle for the id is unregistered. The
+     * definition takes priority over provider and datapack entries with the
+     * same id and every override is reported as a {@code WARN} conflict.</p>
      *
-     * <p>Java-API-registered entries are kept in an internal map and merged
-     * with the datapack registry on every query ({@link #getPlugin},
-     * {@link #getAllPluginIds}). They survive {@code /reload} because they
-     * are not part of the per-world datapack registry instance. Re-registering
-     * the same id replaces the previous definition (the coordinator mark is
-     * idempotent).</p>
+     * <p>Java-API-registered entries are kept in the resolver and survive
+     * {@code /reload} because they are not part of the per-world datapack
+     * registry instance. Re-registering the same id replaces the previous
+     * definition: the earlier handle becomes inactive and the generation
+     * advances.</p>
      *
      * @param pluginId   the plugin definition id, e.g.
      *                   {@code mypack:rapid_affix}; must not be {@code null}
      * @param definition the plugin definition; must not be {@code null}
+     * @return a registration handle; {@code unregister()} removes the
+     *         definition and advances the generation, repeated calls are
+     *         no-ops
      */
-    public static void registerPlugin(ResourceLocation pluginId, PluginDefinition definition) {
+    public static RegistrationHandle registerPlugin(ResourceLocation pluginId, PluginDefinition definition) {
         Objects.requireNonNull(pluginId, "pluginId");
         Objects.requireNonNull(definition, "definition");
-        JAVA_API_PLUGINS.put(pluginId, definition);
+        RegistrationHandle handle = DefinitionResolver.registerJavaApi(KIND, pluginId, definition);
         RegistrationCoordinator.markJavaApiRegistered(ModularShootRegistries.PLUGINS_KEY, pluginId);
+        return handle;
     }
 
     /**
-     * Registers a dynamic plugin definition provider (审查 E1, mirrors
-     * {@code GunRegistry#registerGunDefinitionProvider}).
+     * Registers a plugin definition provider.
      *
-     * <p>The provider is queried by {@link #getPlugin} in registration
-     * order, after the Java API map and before the datapack registry.
-     * Return empty from the provider to fall through to the next source.
-     * Registration is process-wide and survives {@code /reload}.</p>
+     * <p>{@link PluginDefinitionProvider#getDefinitions()} is the sole
+     * provider contract: its definitions are copied now and re-read only by
+     * {@code RegistrationHandle.refresh()}. Providers are enumerable, part of
+     * the {@code PROVIDER} source and take part in conflict reporting;
+     * Java-API definitions always win, and among providers the one registered
+     * last wins. Registration is process-wide and survives {@code /reload}.
+     * There is no query-time definition provider mode.</p>
      *
      * @param provider the provider to register; must not be {@code null}
+     * @return a registration handle; {@code unregister()} removes the
+     *         provider and advances the generation, {@code refresh()}
+     *         re-reads the provider's snapshot
      */
-    public static void registerPluginDefinitionProvider(PluginDefinitionProvider provider) {
+    public static RegistrationHandle registerPluginDefinitionProvider(PluginDefinitionProvider provider) {
         Objects.requireNonNull(provider, "provider");
-        DEFINITION_PROVIDERS.add(provider);
+        return DefinitionResolver.registerProvider(KIND, provider, provider::getDefinitions);
     }
 
     /**
      * Returns an unmodifiable snapshot of all registered plugin definition
-     * providers (read-only view for testing and debugging).
+     * providers, in registration order (read-only view for testing and
+     * debugging).
      *
      * @return an unmodifiable list of the registered providers; empty when
      *         none have been registered
      */
     public static List<PluginDefinitionProvider> getPluginDefinitionProviders() {
-        return List.copyOf(DEFINITION_PROVIDERS);
+        return DefinitionResolver.getProviderOrigins(KIND).stream()
+                .filter(PluginDefinitionProvider.class::isInstance)
+                .map(PluginDefinitionProvider.class::cast)
+                .toList();
     }
 
     /**
      * Returns an unmodifiable snapshot of all plugin definitions registered
-     * via the Java API (does <strong>not</strong> include datapack entries).
+     * via the Java API (does <strong>not</strong> include provider or
+     * datapack entries).
      *
      * @return an unmodifiable map of Java-API-registered plugin ids to
      *         definitions
      */
     public static Map<ResourceLocation, PluginDefinition> getJavaApiRegisteredPlugins() {
-        return Collections.unmodifiableMap(JAVA_API_PLUGINS);
+        return DefinitionResolver.getJavaApiDefinitions(KIND);
     }
+
+    // ---- Query methods --------------------------------------------------
 
     /**
      * Looks up a plugin definition by id in the {@code modularshoot:plugins}
-     * registry.
+     * definition space.
      *
-     * <p>Source order (审查 E1, mirrors {@code GunRegistry#getGun}):
-     * Java-API-registered entries first, then dynamic providers in
-     * registration order, then the datapack registry. When multiple sources
-     * match the same id the Java-API definition wins, then the first
-     * non-empty provider result; a provider result shadows the datapack
-     * entry without warning.</p>
+     * <p>Resolution order is {@code JAVA_API > PROVIDER > DATAPACK}; within
+     * the provider source the provider registered last wins. A provider
+     * definition overrides a datapack entry with the same id and the override
+     * is recorded as a {@code WARN} conflict; it is never silently shadowed
+     * by the datapack entry.</p>
      *
      * @param registryAccess the runtime registry view (from a loaded world)
      * @param pluginId       the plugin definition id, e.g.
@@ -165,36 +164,33 @@ public final class PluginRegistry {
      *         {@code Optional.empty()} when no source knows the id
      */
     public static Optional<PluginDefinition> getPlugin(RegistryAccess registryAccess, ResourceLocation pluginId) {
-        final PluginDefinition javaApiPlugin = JAVA_API_PLUGINS.get(pluginId);
-        if (javaApiPlugin != null) {
-            return Optional.of(javaApiPlugin);
-        }
-        for (PluginDefinitionProvider provider : DEFINITION_PROVIDERS) {
-            final Optional<PluginDefinition> provided = queryProvider(provider, pluginId);
-            if (provided.isPresent()) {
-                return provided;
-            }
-        }
-        return LOOKUP_CACHE.get(registryAccess, ModularShootRegistries.PLUGINS_KEY, pluginId);
+        return DefinitionResolver.get(registryAccess, KIND, pluginId);
     }
 
     /**
-     * Queries a single provider defensively: {@code null} is treated as
-     * empty and any thrown exception is caught, logged as a WARN and
-     * swallowed — a faulty provider must not crash the install/tooltip hot
-     * paths (同 {@code GunRegistry#queryProvider} 降级哲学).
+     * Looks up a plugin definition together with the source that supplied it.
+     *
+     * @param registryAccess the runtime registry view (from a loaded world)
+     * @param pluginId       the plugin definition id
+     * @return the resolved definition with its {@link DefinitionSource}, or
+     *         empty when no source knows the id
      */
-    private static Optional<PluginDefinition> queryProvider(
-            PluginDefinitionProvider provider, ResourceLocation pluginId) {
-        try {
-            Optional<PluginDefinition> provided = provider.get(pluginId);
-            return provided == null ? Optional.empty() : provided;
-        } catch (Exception e) {
-            ModularShoot.LOGGER.warn(
-                    "Plugin definition provider {} threw an exception for {}; falling back to the next source",
-                    provider.getClass().getName(), pluginId, e);
-            return Optional.empty();
-        }
+    public static Optional<ResolvedDefinition<PluginDefinition>> getPluginDefinition(
+            RegistryAccess registryAccess, ResourceLocation pluginId) {
+        return DefinitionResolver.resolve(registryAccess, KIND, pluginId);
+    }
+
+    /**
+     * Looks up a plugin definition from one source only.
+     *
+     * @param registryAccess the runtime registry view
+     * @param pluginId       the plugin definition id
+     * @param source         the source to read from
+     * @return the definition supplied by that source, or empty
+     */
+    public static Optional<PluginDefinition> getPlugin(
+            RegistryAccess registryAccess, ResourceLocation pluginId, DefinitionSource source) {
+        return DefinitionResolver.get(registryAccess, KIND, pluginId, source);
     }
 
     /**
@@ -210,24 +206,34 @@ public final class PluginRegistry {
     }
 
     /**
-     * Returns every registered plugin id.
+     * Returns every known plugin id: the union of datapack, Java API and
+     * provider ids. When the same id appears in several sources it is
+     * included once.
      *
-     * <p>The returned set is the union of datapack-registered ids and
-     * Java-API-registered ids ({@link #registerPlugin}); duplicate ids appear
-     * once (Java-API wins at query time). Provider-defined ids are
-     * <strong>not</strong> enumerated: they are computed at query time and
-     * may not exist as stable ids (与枪械侧 getAllGunIds 一致).</p>
+     * <p>Every registered provider contributes the ids of its current
+     * snapshot; there is no query-time provider mode. Use
+     * {@link #getAllPluginIds(RegistryAccess, DefinitionSource)} with
+     * {@link DefinitionSource#PROVIDER} to enumerate only provider ids.</p>
      *
      * @param registryAccess the runtime registry view
      * @return an unmodifiable set of all plugin ids; an empty set when the
-     *         registry is absent (e.g. on the main menu) and no Java-API
-     *         entries have been registered
+     *         registry is absent and no other source knows any id
      */
     public static Set<ResourceLocation> getAllPluginIds(RegistryAccess registryAccess) {
-        Set<ResourceLocation> ids = new LinkedHashSet<>(
-                LOOKUP_CACHE.getAllIds(registryAccess, ModularShootRegistries.PLUGINS_KEY));
-        ids.addAll(JAVA_API_PLUGINS.keySet());
-        return Collections.unmodifiableSet(ids);
+        return DefinitionResolver.getAllIds(registryAccess, KIND);
+    }
+
+    /**
+     * Returns the plugin ids contributed by one source only.
+     *
+     * @param registryAccess the runtime registry view (used for
+     *                       {@link DefinitionSource#DATAPACK})
+     * @param source         the source to enumerate
+     * @return an unmodifiable set of ids from that source
+     */
+    public static Set<ResourceLocation> getAllPluginIds(
+            RegistryAccess registryAccess, DefinitionSource source) {
+        return DefinitionResolver.getAllIds(registryAccess, KIND, source);
     }
 
     /**

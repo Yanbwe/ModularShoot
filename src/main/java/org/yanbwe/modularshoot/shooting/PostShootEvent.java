@@ -12,10 +12,9 @@ import org.yanbwe.modularshoot.bullet.BulletRecord;
  *
  * <p>This event carries every bullet record of the shot, in registration
  * order. {@link #getBulletRecord()} returns the first bullet and is kept so
- * single-pellet callers behave exactly as before (规格 §V7); {@link #getBullets()}
+ * single-pellet callers behave exactly as before; {@link #getBullets()}
  * exposes the full list so rule and barrage listeners can
- * {@code setDirection()} each bullet individually, overriding its trajectory
- * (规格 §4).</p>
+ * {@code setDirection()} each bullet individually, overriding its trajectory.</p>
  *
  * <p>This event is posted on the {@code NeoForge.EVENT_BUS} (game bus) after
  * the {@link BulletRecord}s have been created and added to the per-dimension
@@ -52,8 +51,8 @@ public class PostShootEvent extends Event {
     }
 
     /**
-     * Single-bullet convenience constructor, kept for zero-break compatibility
-     * (规格 §V7); delegates to the list constructor.
+     * Single-bullet convenience constructor, kept for compatibility with
+     * single-bullet callers; delegates to the list constructor.
      *
      * @param player       the player who performed the shot
      * @param gun          the gun {@link ItemStack} the shot was fired from

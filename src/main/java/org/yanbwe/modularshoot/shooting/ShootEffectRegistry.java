@@ -7,17 +7,21 @@ import java.util.Objects;
 import java.util.concurrent.CopyOnWriteArrayList;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
-import org.yanbwe.modularshoot.ModularShoot;
-import org.yanbwe.modularshoot.bullet.BulletSnapshot;
+import org.yanbwe.modularshoot.api.MutableBulletSnapshot;
+import org.yanbwe.modularshoot.extension.ExtensionInvoker;
 
 /**
- * Registry and execution hub for {@link ShootEffect}s (机制三 效果贡献者,
- * 规格 §5).
+ * Registry and execution hub for {@link ShootEffect}s.
  *
  * <p>Provides the extension point where third-party mods register stackable
- * per-pellet effects (规格 §5.1). The framework itself registers zero effects
+ * per-pellet effects. The framework itself registers zero effects
  * by default; probabilistic gameplay effects are intentionally left to other
  * mods.</p>
+ *
+ * <p>Effects receive the public {@link MutableBulletSnapshot} writable view of
+ * the runtime's per-pellet copy. Their mutations compose in registration order
+ * and become the frozen data of the registered bullet. The registry does not
+ * expose the internal snapshot implementation to effects.</p>
  *
  * <p>The effect list is a {@link CopyOnWriteArrayList} so that registration
  * from mod init threads and iteration from the server shoot path do not
@@ -42,10 +46,10 @@ public final class ShootEffectRegistry {
      *
      * <p>Registered effects are executed by {@link #applyEffects} on every
      * pellet, right after the pellet's snapshot copy and before spread
-     * application (规格 §5.1). Effects run in registration order; later
-     * effects see earlier snapshot mutations.</p>
+     * application. Effects run in registration order; later
+     * effects see earlier mutations on the shared writable pellet view.</p>
      *
-     * <p>Registration is idempotent (审查 E6): registering the same effect
+     * <p>Registration is idempotent: registering the same effect
      * instance again is a silent no-op, so hot-reloaded mod environments and
      * duplicated init paths cannot stack identical effects. Effects without a
      * custom {@code equals} are compared by identity.</p>
@@ -55,9 +59,10 @@ public final class ShootEffectRegistry {
      *
      * @param effect the effect to register; must not be {@code null}
      */
-    public static void register(ShootEffect effect) {
+    public static org.yanbwe.modularshoot.registry.RegistrationHandle register(ShootEffect effect) {
         Objects.requireNonNull(effect, "effect");
         EFFECTS.addIfAbsent(effect);
+        return org.yanbwe.modularshoot.registry.RegistrationHandle.of("shoot_effects", null, () -> EFFECTS.remove(effect));
     }
 
     /**
@@ -71,32 +76,31 @@ public final class ShootEffectRegistry {
     }
 
     /**
-     * 按注册顺序对一颗弹丸快照执行全部效果（规格 §5.1：copy 之后、applySpread 之前）。
+     * 按注册顺序对一颗弹丸的可写快照执行全部效果。
      *
      * <p>Effects execute in registration order, each receiving the same
-     * {@code pelletIndex}/{@code totalPellets} context so later effects observe
-     * the snapshot mutations of earlier ones. When no effects are registered
-     * this is a no-op.</p>
+     * {@code pelletIndex}/{@code totalPellets} context and the same public
+     * {@link MutableBulletSnapshot} view, so later effects observe the
+     * mutations of earlier ones. The mutated pellet copy is later frozen into
+     * the bullet's read-only snapshot. When no effects are registered this is
+     * a no-op.</p>
      *
-     * <p>Exception isolation: an effect that throws an exception is logged
-     * and skipped; the remaining effects still run (抛异常的第三方 effect
-     * 被记录并跳过，继续执行其余 effect).</p>
+     * <p>Exception isolation: every effect runs through
+     * {@link ExtensionInvoker}. An effect that throws is logged (first stack
+     * trace per window, then an aggregated count) and skipped; the remaining
+     * effects still run. {@link Error}s are never caught.</p>
      *
      * @param player       the shooting player; must not be {@code null}
      * @param gun          the gun item stack being fired; must not be {@code null}
-     * @param snapshot     this pellet's copied snapshot; must not be {@code null}
+     * @param snapshot     this pellet's writable API view; must not be {@code null}
      * @param pelletIndex  zero-based index of this pellet within the shot
      * @param totalPellets total number of pellets in this shot
      */
-    public static void applyEffects(Player player, ItemStack gun, BulletSnapshot snapshot,
+    public static void applyEffects(Player player, ItemStack gun, MutableBulletSnapshot snapshot,
                                     int pelletIndex, int totalPellets) {
         for (ShootEffect effect : EFFECTS) {
-            try {
-                effect.apply(player, gun, snapshot, pelletIndex, totalPellets);
-            } catch (Exception e) {
-                ModularShoot.LOGGER.error(
-                        "ShootEffect threw an exception; skipping this effect", e);
-            }
+            ExtensionInvoker.run("shoot_effect:" + effect.getClass().getName(),
+                    () -> effect.apply(player, gun, snapshot, pelletIndex, totalPellets));
         }
     }
 

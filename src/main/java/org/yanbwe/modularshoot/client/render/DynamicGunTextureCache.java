@@ -41,7 +41,7 @@ import org.yanbwe.modularshoot.plugin.OutlineSpec;
  * The mask is extracted from the image <em>before</em> the static strokes are
  * baked, so its footprint matches them exactly; renderers draw it on top of
  * the composite multiplied by a per-frame tint to produce dynamically
- * coloured outlines without re-compositing (设计文档 §动态描边).</p>
+ * coloured outlines without re-compositing.</p>
  *
  * <p><b>Placeholder fallback:</b> when the base texture cannot be loaded
  * (missing PNG), a programmatically generated 16×16 placeholder image is
@@ -64,7 +64,7 @@ import org.yanbwe.modularshoot.plugin.OutlineSpec;
  * exception: {@link #invalidateFromAnyThread()} may be called from any
  * thread (e.g. mod-constructor registration of outline tint providers) and
  * defers the actual {@link #clear()} — which releases GPU textures — to the
- * next render-thread access (审查 R7). The singleton instance is lazily
+ * next render-thread access. The singleton instance is lazily
  * created on first render, matching
  * {@link org.yanbwe.modularshoot.client.render.BulletRenderManager}.</p>
  *
@@ -91,7 +91,7 @@ public final class DynamicGunTextureCache {
 
     /**
      * Cache key → registered texture location, in <em>true LRU</em> order
-     * (审查优化 P19: 插入序逐出是 FIFO，会逐出正在使用的变体——例如 per_shot
+     * (插入序逐出是 FIFO，会逐出正在使用的变体——例如 per_shot
      * 交替访问 base/shoot 双纹理时；accessOrder 才是真 LRU)：命中会刷新条目
      * 位置，逐出时淘汰最久未访问的条目。逐出策略封装在 {@link LruStore}，
      * 便于单元测试。
@@ -101,7 +101,7 @@ public final class DynamicGunTextureCache {
     private int nextId;
 
     /**
-     * Pending render-thread clear flag (审查 R7): {@link #clear()} releases
+     * Pending render-thread clear flag: {@link #clear()} releases
      * GPU textures via {@code TextureManager.release} and must run on the
      * render thread, but provider registration happens during client mod
      * initialisation on the main thread. {@link #invalidateFromAnyThread()}
@@ -114,8 +114,7 @@ public final class DynamicGunTextureCache {
     }
 
     /**
-     * Bounded LRU store backing the texture cache (审查优化 P19 配套：逐出
-     * 策略提取为纯容器，可直接单元测试).
+     * Bounded LRU store backing the texture cache.
      *
      * <p>An access-order {@link LinkedHashMap}: a {@link #get} hit or a
      * {@link #put} replacing an existing key refreshes that entry to
@@ -193,22 +192,18 @@ public final class DynamicGunTextureCache {
      * Cache key identifying a unique composited texture. A regular (non-record)
      * value class so the hash can be computed once at construction and cached —
      * a record cannot hold per-instance fields, which is exactly what the
-     * per-frame re-hash optimisation (审查优化 P41) needs. The public surface
+     * per-frame re-hash optimisation  needs. The public surface
      * mirrors the previous record: same constructor and accessor methods, same
      * value-semantics {@link #equals}/{@link #hashCode}.
      *
-     * @param texturePath     the resolved base (or shoot) texture path
-     * @param overlays        the sorted overlay layers, bottom-to-top, each
-     *                        carrying its placement/sizing parameters;
-     *                        empty when the item has no overlay layers
-     * @param gunOutlines     the whole-gun outline specs painted around the
-     *                        composited silhouette, in installation order;
-     *                        part of the cache key so editing a plugin's
-     *                        {@code gun_outline} definition and reloading
-     *                        (F3+T) triggers a re-composite
-     * @param modifierVersion the gun's anti-cheat modifier version, used to
-     *                        force a re-composite when plugins change even if
-     *                        the overlay list is unchanged
+     * <p>Instances are constructed from the resolved base (or shoot) texture
+     * path, the sorted overlay layers (bottom-to-top, each carrying its
+     * placement and sizing parameters; empty when there are none), the
+     * whole-gun outline specs in installation order (part of the cache key so
+     * editing a plugin's {@code gun_outline} definition and reloading triggers
+     * a re-composite), and the gun's anti-cheat modifier version (forces a
+     * re-composite when plugins change even if the overlay list is
+     * unchanged).</p>
      */
     public static final class Key {
 
@@ -218,7 +213,7 @@ public final class DynamicGunTextureCache {
         private final int modifierVersion;
 
         /**
-         * Cached hash code (审查优化 P41: Key 的 hashCode 每次渲染都重新遍历
+         * Cached hash code (Key 的 hashCode 每次渲染都重新遍历
          * overlays/gunOutlines 列表；此处构造时一次性计算并缓存，避免每帧重复
          * 散列)。与 {@link #equals} 完全一致：值相同则缓存值相同，相等对象必然
          * 同构。字段命名为 {@code cachedHashCode} 以避开 {@code hashCode()}
@@ -264,7 +259,7 @@ public final class DynamicGunTextureCache {
         }
 
         /**
-         * 值语义相等性（审查优化 P5）：JOML {@link Vector4f}/{@link Vector3f}
+         * 值语义相等性：JOML {@link org.joml.Vector4f}/{@link org.joml.Vector3f}
          * 不覆写 equals/hashCode，朴素 record 相等性会退化为向量对象身份——
          * 任何重新解码的定义实例都会使缓存 miss 并触发每帧全量 PNG 解码+合成
          * +GPU 上传。此处对 tint/outline 颜色按 float 位值比较，值相同即相等，
@@ -435,8 +430,7 @@ public final class DynamicGunTextureCache {
      *
      * <p>This is the gun overload: it additionally receives the ids of the
      * installed plugins that carry a {@code gun_outline} so the cache can
-     * decide whether to build and upload the dynamic outline mask (审查优化:
-     * 描边 mask 懒生成). The static stroke colours are always baked into the
+     * decide whether to build and upload the dynamic outline mask (* 描边 mask 懒生成). The static stroke colours are always baked into the
      * composite whenever {@code gunOutlines} is non-empty, but the optional
      * white mask texture — which only serves multiplying a per-frame dynamic
      * tint — is generated and uploaded <em>only</em> when
@@ -458,7 +452,7 @@ public final class DynamicGunTextureCache {
      */
     public TextureHandle getOrCreate(Key key, List<ResourceLocation> gunOutlinePluginIds) {
         // Apply a cross-thread invalidation raised by invalidateFromAnyThread
-        // before serving any entry (审查 R7): GPU texture release must stay
+        // before serving any entry: GPU texture release must stay
         // on the render thread.
         if (pendingClear.compareAndSet(true, false)) {
             clear();
@@ -548,8 +542,7 @@ public final class DynamicGunTextureCache {
      * <p>The mask only exists to be multiplied by a per-frame dynamic tint at
      * draw time, so it is generated lazily — only when the key declares gun
      * outlines <em>and</em> {@link DynamicOutlineTintRegistry} actually holds
-     * a provider for one of the gun's outline-carrying plugin ids (审查优化:
-     * 描边 mask 懒生成). An outline-carrying gun with no registered provider
+     * a provider for one of the gun's outline-carrying plugin ids (* 描边 mask 懒生成). An outline-carrying gun with no registered provider
      * relies solely on the baked static strokes, so the mask would be dead
      * weight on the GPU.</p>
      *
@@ -600,7 +593,7 @@ public final class DynamicGunTextureCache {
     }
 
     /**
-     * Thread-safe invalidation entry point (审查 R7).
+     * Thread-safe invalidation entry point.
      *
      * <p>When already on the render thread this clears the cache
      * immediately; otherwise it raises a pending flag that the next

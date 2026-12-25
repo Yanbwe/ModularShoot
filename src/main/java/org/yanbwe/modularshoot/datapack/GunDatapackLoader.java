@@ -1,13 +1,14 @@
 package org.yanbwe.modularshoot.datapack;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.stream.Collectors;
-import java.util.stream.Stream;
 import net.minecraft.resources.ResourceLocation;
 import org.yanbwe.modularshoot.registry.gun.BulletStyle;
 import org.yanbwe.modularshoot.registry.gun.GunDefinition;
+import org.yanbwe.modularshoot.shooting.FireRateMath;
 
 /**
  * Post-load validation utility for the {@code modularshoot:guns} datapack
@@ -15,10 +16,14 @@ import org.yanbwe.modularshoot.registry.gun.GunDefinition;
  *
  * <p>After the vanilla datapack registry pipeline has parsed and registered
  * {@link GunDefinition} entries, this class performs a secondary validation
- * pass: it checks each entry's fields for internal consistency (namespaced
- * keys, finite stat values, non-negative slot counts, non-empty sound slot
- * names, non-empty bullet style model, and shoot_texture differing from the
- * base texture).</p>
+ * pass: it checks each entry's fields for internal consistency (finite stat
+ * values, non-negative slot counts, non-empty sound slot names, non-empty
+ * bullet style model, and shoot_texture differing from the base texture).
+ * Framework semantic ids are already resolved by
+ * {@link org.yanbwe.modularshoot.registry.FrameworkIdCodec} at decode time
+ * (bare keys received the {@code modularshoot} namespace, explicit
+ * namespaces were preserved), so this pass no longer inspects key
+ * namespaces.</p>
  *
  * <h2>Degradation policy</h2>
  * <p>When a gun fails a consistency check, the entry is <strong>still
@@ -26,8 +31,8 @@ import org.yanbwe.modularshoot.registry.gun.GunDefinition;
  * {@code guns} registry. Instead, the validation returns a
  * {@link GunValidation} carrying a warning marker. The actual degradation
  * handling (e.g. falling back to default values, hiding the entry) is
- * deferred to {@code DatapackErrorHandler} (子任务08). This class only
- * <em>marks</em> the problem (设计文档 §definition-loss degradation).</p>
+ * deferred to {@code DatapackErrorHandler}. This class only
+ * <em>marks</em> the problem.</p>
  *
  * <p>Unlike {@link AttributeMetaDatapackLoader}, gun definitions do not bind
  * to an external vanilla registry, so there is no cross-registry resolution
@@ -38,6 +43,10 @@ import org.yanbwe.modularshoot.registry.gun.GunDefinition;
  * @see GunJsonCodec
  */
 public final class GunDatapackLoader {
+
+    /** Normalized attribute id carrying shots per second. */
+    public static final ResourceLocation FIRE_RATE_ATTRIBUTE =
+            ResourceLocation.fromNamespaceAndPath("modularshoot", "fire_rate");
 
     private GunDatapackLoader() {
     }
@@ -56,9 +65,6 @@ public final class GunDatapackLoader {
      *   <li>{@code texture} is non-null</li>
      *   <li>{@code shoot_texture} (if present) differs from
      *       {@code texture}</li>
-     *   <li>{@code stats}/{@code traits}/{@code slots} keys do not carry an
-     *       explicit {@code minecraft:} prefix (bare keys resolve to the
-     *       {@code modularshoot} namespace)</li>
      *   <li>{@code stats} values are finite (not NaN or Infinite)</li>
      *   <li>{@code slots} counts are non-negative</li>
      *   <li>{@code sounds} slot names are non-empty</li>
@@ -76,18 +82,26 @@ public final class GunDatapackLoader {
     public static GunValidation validateGun(
             ResourceLocation gunId, GunDefinition gun) {
         final Optional<String> textureWarning = checkTexturePath(gunId, gun);
-        final Optional<String> namespacingWarning = checkNamespacing(gunId, gun);
         final Optional<String> statValuesWarning = checkStatValues(gunId, gun);
         final Optional<String> slotCountsWarning = checkSlotCounts(gunId, gun);
         final Optional<String> soundBindingsWarning = checkSoundBindings(gunId, gun);
         final Optional<String> bulletStyleWarning = checkBulletStyle(gunId, gun);
         final Optional<String> warning = combineWarnings(
-                textureWarning, namespacingWarning, statValuesWarning,
+                textureWarning, statValuesWarning,
                 slotCountsWarning, soundBindingsWarning, bulletStyleWarning);
         if (warning.isEmpty()) {
             return GunValidation.ok(gun);
         }
-        DatapackErrorHandler.logReferenceWarning(gunId, warning.get());
+        textureWarning.ifPresent(text -> DatapackErrorHandler.logReferenceWarning(
+                gunId, gun.texture() == null ? "/texture" : "/shoot_texture", text));
+        statValuesWarning.ifPresent(text -> DatapackErrorHandler.logReferenceWarning(
+                gunId, "/stats", text));
+        slotCountsWarning.ifPresent(text -> DatapackErrorHandler.logReferenceWarning(
+                gunId, "/slots", text));
+        soundBindingsWarning.ifPresent(text -> DatapackErrorHandler.logReferenceWarning(
+                gunId, "/sounds", text));
+        bulletStyleWarning.ifPresent(text -> DatapackErrorHandler.logReferenceWarning(
+                gunId, "/bullet_style", text));
         return GunValidation.warned(gun, warning.get());
     }
 
@@ -110,6 +124,32 @@ public final class GunDatapackLoader {
     }
 
     /**
+     * Definition-time errors that prevent a gun from being registered.
+     *
+     * <p>Currently this checks the normalized {@code modularshoot:fire_rate}
+     * stat with {@link FireRateMath#isValidFireRate(double)}. Non-positive,
+     * NaN and infinite values are rejected by the stats codec during registry
+     * loading; this method provides the same verdict as field-addressed
+     * diagnostics for validate and tests.</p>
+     *
+     * @param gunId the gun id used as diagnostic resource id
+     * @param gun   the decoded gun definition
+     * @return an immutable list of ERROR issues, empty when the gun is valid
+     */
+    public static List<DiagnosticIssue> validateDefinitionErrors(
+            ResourceLocation gunId, GunDefinition gun) {
+        Double fireRate = gun.stats().get(FIRE_RATE_ATTRIBUTE);
+        if (fireRate == null || FireRateMath.isValidFireRate(fireRate)) {
+            return List.of();
+        }
+        List<DiagnosticIssue> issues = new ArrayList<>();
+        issues.add(new DiagnosticIssue(DiagnosticIssue.Severity.ERROR, "guns", gunId,
+                "/stats/fire_rate", DiagnosticIssue.CODE_INVALID_FIRE_RATE,
+                "stats.fire_rate must be a finite positive number, got " + fireRate));
+        return List.copyOf(issues);
+    }
+
+    /**
      * Checks that the base texture is non-null and that shoot_texture (if
      * present) differs from the base texture.
      *
@@ -129,51 +169,6 @@ public final class GunDatapackLoader {
                     "equals texture; swap has no effect"));
         }
         return Optional.empty();
-    }
-
-    /**
-     * Checks that stats/traits/slots keys do not carry an explicit
-     * {@code minecraft:} prefix. Bare keys resolve to the
-     * {@code modularshoot} namespace at decode time
-     * ({@link GunDefinition} {@code MODULARSHOOT_KEY}), so a key in the
-     * default namespace can only come from an explicit
-     * {@code minecraft:} prefix — almost never intended (设计文档
-     * §键名必须完全命名空间化).
-     *
-     * @param gunId the gun id for the warning message
-     * @param gun   the gun definition to check
-     * @return a warning message listing offending keys, empty if all keys
-     *         carry a non-default namespace
-     */
-    private static Optional<String> checkNamespacing(
-            ResourceLocation gunId, GunDefinition gun) {
-        final List<String> offending = Stream.of(
-                collectDefaultNamespaceKeys(gun.stats(), "stats"),
-                collectDefaultNamespaceKeys(gun.traits(), "traits"),
-                collectDefaultNamespaceKeys(gun.slots(), "slots"))
-            .flatMap(List::stream)
-            .toList();
-        if (offending.isEmpty()) {
-            return Optional.empty();
-        }
-        return Optional.of(buildWarning(gunId, "namespacing",
-                "keys using default namespace: " + String.join(", ", offending)));
-    }
-
-    /**
-     * Collects keys from a map that use the default {@code minecraft}
-     * namespace.
-     *
-     * @param map   the map whose keys to scan
-     * @param field the field name for the offending-key label
-     * @return a list of {@code "field:'key'"} strings for offending keys
-     */
-    private static List<String> collectDefaultNamespaceKeys(
-            Map<ResourceLocation, ?> map, String field) {
-        return map.keySet().stream()
-                .filter(key -> ResourceLocation.DEFAULT_NAMESPACE.equals(key.getNamespace()))
-                .map(key -> field + ":'" + key + "'")
-                .toList();
     }
 
     /**
@@ -242,7 +237,7 @@ public final class GunDatapackLoader {
 
     /**
      * Checks that bullet_style (if present) declares at least one of a base
-     * appearance or a non-empty modifiers list (设计规格 §3.1 new structure).
+     * appearance or a non-empty modifiers list.
      * A {@code bullet_style} object present but empty (no {@code base} and no
      * {@code modifiers}) is the degenerate case the framework's compose-time
      * fallback would silently paper over; this check surfaces it as a

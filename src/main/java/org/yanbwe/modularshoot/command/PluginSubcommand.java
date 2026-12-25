@@ -17,7 +17,7 @@ import org.yanbwe.modularshoot.plugin.PluginRegistry;
 /**
  * {@code /modularshoot plugin <命名空间:插件ID> [数量]} subcommand: gives the
  * executor one or more plugin item stacks bound to the specified plugin
- * definition (设计文档 §调试命令).
+ * definition.
  *
  * <p>The plugin definition id is validated against the
  * {@code modularshoot:plugins} dynamic registry of the executor's current
@@ -30,6 +30,11 @@ import org.yanbwe.modularshoot.plugin.PluginRegistry;
  * <p>The optional {@code count} argument defaults to {@code 1} and is clamped
  * to {@code [1, 64]}. Because the framework plugin item has a max stack size
  * of {@code 1}, each plugin is a separate single-item stack.</p>
+ *
+ * <p>The same {@code plugin} node also hosts {@code uninstall ...}
+ * ({@link PluginUninstallSubcommand}) and {@code lock ...}
+ * ({@link PluginLockSubcommand}). The {@code plugin_id} argument completes
+ * registered plugin ids.</p>
  */
 public final class PluginSubcommand {
 
@@ -50,9 +55,12 @@ public final class PluginSubcommand {
     public static LiteralArgumentBuilder<CommandSourceStack> create() {
         return Commands.literal("plugin")
                 .then(Commands.argument("plugin_id", ResourceLocationArgument.id())
+                        .suggests(CommandFeedback::suggestPluginIds)
                         .executes(PluginSubcommand::execute)
                         .then(Commands.argument("count", IntegerArgumentType.integer(1, 64))
-                                .executes(PluginSubcommand::executeWithCount)));
+                                .executes(PluginSubcommand::executeWithCount)))
+                .then(PluginUninstallSubcommand.create())
+                .then(PluginLockSubcommand.create());
     }
 
     private static int execute(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {

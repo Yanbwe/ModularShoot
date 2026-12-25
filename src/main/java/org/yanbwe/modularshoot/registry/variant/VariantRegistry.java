@@ -1,28 +1,29 @@
 package org.yanbwe.modularshoot.registry.variant;
 
 import java.util.Optional;
+import java.util.Set;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.resources.ResourceLocation;
-import org.yanbwe.modularshoot.registry.ModularShootRegistries;
-import org.yanbwe.modularshoot.registry.RegistryLookupCache;
+import org.yanbwe.modularshoot.registry.DefinitionResolver;
+import org.yanbwe.modularshoot.registry.DefinitionSource;
+import org.yanbwe.modularshoot.registry.ResolvedDefinition;
 
 /**
- * Query API for the {@code modularshoot:variants} dynamic registry (机制四
- * §6.1, 第 7 张 DataPackRegistry).
+ * Query API for the {@code modularshoot:variants} definition space, backed by
+ * {@link DefinitionResolver}.
  *
- * <p>Like the other framework datapack tables, the variants registry is
- * populated from datapack JSONs at
+ * <p>The datapack source is populated from datapack JSONs at
  * {@code data/<namespace>/modularshoot/variants/<id>.json} when a world is
  * loaded and synced to clients on connect (see
- * {@link ModularShootRegistries#VARIANTS_KEY}). Every query therefore takes a
- * {@link RegistryAccess} so the caller supplies the correct runtime view
- * (the registry is empty on the main menu).</p>
+ * {@link org.yanbwe.modularshoot.registry.ModularShootRegistries#VARIANTS_KEY}); the datapack source is empty on
+ * the main menu. The resolver merges it with provider-supplied variant
+ * definitions by {@code JAVA_API > PROVIDER > DATAPACK} precedence (the later
+ * registration wins within one source). Every query takes a
+ * {@link RegistryAccess} so the caller supplies the correct runtime view for
+ * the datapack source.</p>
  *
  * <p>This class intentionally provides <strong>read access only</strong>:
- * no Java API registration path is introduced (规格 §2.5 YAGNI —— 不引入
- * "变体注册表（带网络同步）"；contributors enter the per-shot pool via
- * {@code registerVariantContributor} weight modifiers instead, not via
- * registry writes).</p>
+ * no Java API registration method is exposed here.</p>
  *
  * <p>All methods are static utility methods; the class is not instantiable.</p>
  */
@@ -30,9 +31,8 @@ public final class VariantRegistry {
     private VariantRegistry() {
     }
 
-    /** Per-{@link net.minecraft.core.Registry} weak-reference lookup cache. */
-    private static final RegistryLookupCache<VariantDefinition> LOOKUP_CACHE =
-            new RegistryLookupCache<>();
+    /** Resolver kind backing every variant query and enumeration of this class. */
+    private static final DefinitionResolver.Kind<VariantDefinition> KIND = DefinitionResolver.VARIANTS;
 
     /**
      * Looks up a variant definition by id in the {@code modularshoot:variants}
@@ -46,6 +46,43 @@ public final class VariantRegistry {
      *         is not registered
      */
     public static Optional<VariantDefinition> getVariant(RegistryAccess registryAccess, ResourceLocation variantId) {
-        return LOOKUP_CACHE.get(registryAccess, ModularShootRegistries.VARIANTS_KEY, variantId);
+        return DefinitionResolver.get(registryAccess, KIND, variantId);
+    }
+
+    /**
+     * Looks up a variant definition together with the source that supplied it.
+     *
+     * @param registryAccess the runtime registry view
+     * @param variantId      the variant definition id
+     * @return the resolved definition with its {@link DefinitionSource}, or
+     *         empty when no source knows the id
+     */
+    public static Optional<ResolvedDefinition<VariantDefinition>> getVariantDefinition(
+            RegistryAccess registryAccess, ResourceLocation variantId) {
+        return DefinitionResolver.resolve(registryAccess, KIND, variantId);
+    }
+
+    /**
+     * Returns every known variant id: the union of datapack, Java API and
+     * provider ids.
+     *
+     * @param registryAccess the runtime registry view
+     * @return an unmodifiable set of all variant ids
+     */
+    public static Set<ResourceLocation> getAllVariantIds(RegistryAccess registryAccess) {
+        return DefinitionResolver.getAllIds(registryAccess, KIND);
+    }
+
+    /**
+     * Returns the variant ids contributed by one source only.
+     *
+     * @param registryAccess the runtime registry view (used for
+     *                       {@link DefinitionSource#DATAPACK})
+     * @param source         the source to enumerate
+     * @return an unmodifiable set of ids from that source
+     */
+    public static Set<ResourceLocation> getAllVariantIds(
+            RegistryAccess registryAccess, DefinitionSource source) {
+        return DefinitionResolver.getAllIds(registryAccess, KIND, source);
     }
 }

@@ -19,7 +19,7 @@ import org.yanbwe.modularshoot.client.render.GunItemRenderer;
 /**
  * Client-only Mixin on {@link ItemRenderer#renderStatic} that bridges the
  * vanilla API gap where {@code renderByItem} does not receive the holding
- * entity (设计文档 §渲染器, §第三人称射击纹理).
+ * entity.
  *
  * <p>{@link GunItemRenderer#renderByItem} resolves the shoot texture per
  * holding player, but the vanilla {@code renderByItem} signature carries no
@@ -57,13 +57,13 @@ import org.yanbwe.modularshoot.client.render.GunItemRenderer;
  * {@link GunItemRenderer} falls back to the local player (first-person) or
  * {@code NULL_UUID} (menu) as appropriate.</p>
  *
- * <h2>Degradation (W20)</h2>
+ * <h2>Degradation</h2>
  * <p>Both injections use {@code require = 0}: if a future Minecraft version
  * changes the {@code renderStatic} signature, the injections are silently
  * skipped rather than crashing the game. The worst case is that remote-player
- * shoot-texture switching stops working (reverting to the pre-fix behavior),
+ * shoot-texture switching stops working (reverting to the previous behavior),
  * while shooting logic and the local player's texture switching remain
- * unaffected (设计文档 §降级).</p>
+ * unaffected.</p>
  *
  * @see GunItemRenderer#setRenderingPlayer
  * @see GunItemRenderer#clearRenderingPlayer

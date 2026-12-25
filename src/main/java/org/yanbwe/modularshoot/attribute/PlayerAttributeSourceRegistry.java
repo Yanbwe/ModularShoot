@@ -5,6 +5,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import org.jetbrains.annotations.Nullable;
+import org.yanbwe.modularshoot.extension.ExtensionInvoker;
 
 /**
  * Process-wide registry of {@link PlayerAttributeSourceProvider}s for
@@ -40,11 +41,12 @@ public final class PlayerAttributeSourceRegistry {
      * @param provider the provider to register; must not be {@code null}
      * @throws NullPointerException if {@code provider} is {@code null}
      */
-    public static void register(PlayerAttributeSourceProvider provider) {
+    public static org.yanbwe.modularshoot.registry.RegistrationHandle register(PlayerAttributeSourceProvider provider) {
         if (provider == null) {
             throw new NullPointerException("provider");
         }
         PROVIDERS.add(provider);
+        return org.yanbwe.modularshoot.registry.RegistrationHandle.of("player_attribute_sources", null, () -> PROVIDERS.remove(provider));
     }
 
     /**
@@ -63,7 +65,9 @@ public final class PlayerAttributeSourceRegistry {
     public static Optional<PlayerAttributeValueReader> resolve(
             ItemStack stack, @Nullable Player viewer) {
         for (PlayerAttributeSourceProvider provider : PROVIDERS) {
-            Optional<PlayerAttributeValueReader> result = provider.resolve(stack, viewer);
+            Optional<PlayerAttributeValueReader> result = ExtensionInvoker.invoke(
+                    "player_attribute_source:" + provider.getClass().getName(),
+                    () -> provider.resolve(stack, viewer), Optional.empty());
             if (result.isPresent()) {
                 return result;
             }

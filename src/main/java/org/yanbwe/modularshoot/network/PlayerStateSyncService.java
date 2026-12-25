@@ -12,7 +12,7 @@ import org.yanbwe.modularshoot.state.PlayerStateData;
 import org.yanbwe.modularshoot.state.PlayerStateThrottleManager;
 
 /**
- * Server-side per-player state sync orchestrator (任务 3.3 — PlayerState 同步节流).
+ * Server-side per-player state sync orchestrator.
  *
  * <p>The {@code PLAYER_STATE} attachment has no automatic {@code .sync(...)}
  * handler (removed in task 3.3), so the server must manually push per-player

@@ -14,13 +14,13 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-import org.yanbwe.modularshoot.ModularShootAPI;
+import org.yanbwe.modularshoot.api.ModularShootAPI;
 import org.yanbwe.modularshoot.client.PlayerShootStateManager;
 import org.yanbwe.modularshoot.network.ShootAnimSyncService;
 
 /**
  * Client-only Mixin that injects the third-person shoot animation into
- * {@link HumanoidModel#setupAnim} (设计文档 §第三人称射击动画实现).
+ * {@link HumanoidModel#setupAnim}.
  *
  * <p>The framework's shooting is triggered by the attack key (left-click)
  * rather than vanilla's {@code useItem} state machine, so the vanilla
@@ -34,7 +34,7 @@ import org.yanbwe.modularshoot.network.ShootAnimSyncService;
  * This fires after every vanilla arm-pose calculation. For the local player
  * the model is only rendered in third-person view (first-person uses
  * {@code ItemInHandRenderer}, a completely separate path), so this Mixin
- * naturally has no first-person effect (设计文档 §渲染视角).</p>
+ * naturally has no first-person effect.</p>
  *
  * <p><b>Sleeve sync:</b> {@code PlayerModel.setupAnim} overrides this method,
  * calls {@code super.setupAnim(...)} first, then copies the arm rotations to
@@ -56,8 +56,7 @@ import org.yanbwe.modularshoot.network.ShootAnimSyncService;
  *
  * <p><b>Degradation:</b> if this Mixin fails to load (e.g. a signature
  * mismatch with another mod), the animation simply does not play and the
- * player keeps the vanilla arm pose &mdash; shooting logic is unaffected
- * (设计文档 §降级).</p>
+ * player keeps the vanilla arm pose &mdash; shooting logic is unaffected.</p>
  *
  * @see PlayerShootStateManager
  * @see ShootAnimSyncService#SHOOT_ANIM_PEAK
@@ -91,7 +90,7 @@ public abstract class HumanoidModelMixin {
      * holding a framework gun in their main hand, applies the short recoil
      * pulse to both arms. Otherwise does nothing.
      *
-     * <p>The main-hand gun guard (W22) ensures the recoil pose is only
+     * <p>The main-hand gun guard ensures the recoil pose is only
      * applied while the player is actually holding a gun. Without this guard,
      * switching to a non-gun item while the timer is still decaying would
      * leave the recoil pose applied to a non-shooting animation, which looks

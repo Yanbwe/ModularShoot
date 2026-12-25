@@ -8,12 +8,12 @@ import org.yanbwe.modularshoot.attribute.ModularShootAttributes;
 import org.yanbwe.modularshoot.trait.RemoveReason;
 
 /**
- * Penetration bookkeeping for in-flight bullets (设计文档 §穿透逻辑).
+ * Penetration bookkeeping for in-flight bullets.
  *
  * <p>When a bullet collides with an entity or a block, this handler decides
  * whether the bullet <em>penetrates</em> (continues flying) or is <em>removed</em>
  * (penetration exhausted), and maintains the per-bullet dedup sets that prevent
- * the same target from being hit twice by one bullet (设计文档 §穿透去重).</p>
+ * the same target from being hit twice by one bullet.</p>
  *
  * <h2>Penetration count semantics</h2>
  * <p>The {@code entity_penetration} / {@code block_penetration} attributes are
@@ -30,13 +30,13 @@ import org.yanbwe.modularshoot.trait.RemoveReason;
  * <p>Because the dedup set already records every penetrated target, its size
  * is exactly the number of penetration "charges" consumed so far. This avoids
  * a separate mutable counter on {@link BulletRecord} and keeps the record
- * schema minimal (设计文档 §穿透去重).</p>
+ * schema minimal.</p>
  *
  * <h2>Hook ordering</h2>
  * <p>For block hits the {@code onBlockHit} trait hook is fired <em>before</em>
  * the penetration decision, so callbacks observe the impact regardless of
- * whether the bullet subsequently penetrates or is removed
- * (设计文档 §onBlockHit on block hit). The entity-hit hook
+ * whether the bullet subsequently penetrates or is removed.
+ * The entity-hit hook
  * ({@code onHit}) is fired by the damage-application layer (subtask 12) after
  * damage is applied, and is intentionally not triggered here.</p>
  *
@@ -63,8 +63,7 @@ public final class PenetrationHandler {
     }
 
     /**
-     * Handles a bullet-entity collision, deciding penetration vs removal
-     * (设计文档 §穿透逻辑 — entity_penetration count).
+     * Handles a bullet-entity collision, deciding penetration vs removal.
      *
      * <p>If the bullet still has penetration "charges" — the number of
      * entities already in the dedup set is below the {@code entity_penetration}
@@ -94,8 +93,7 @@ public final class PenetrationHandler {
     }
 
     /**
-     * Handles a bullet-block collision, deciding penetration vs removal
-     * (设计文档 §穿透逻辑 — block_penetration count).
+     * Handles a bullet-block collision, deciding penetration vs removal.
      *
      * <p>The {@code onBlockHit} trait hook is fired <em>first</em> so callbacks
      * observe the impact regardless of the penetration outcome. Then, if the

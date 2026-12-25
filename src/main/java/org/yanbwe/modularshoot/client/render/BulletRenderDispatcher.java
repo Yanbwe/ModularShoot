@@ -24,12 +24,12 @@ import org.yanbwe.modularshoot.network.ClientBulletSnapshot;
 
 /**
  * Client-side render dispatcher that draws all in-flight bullets every frame
- * during {@link RenderLevelStageEvent} (设计文档 §渲染流程, line 1239).
+ * during {@link RenderLevelStageEvent}.
  *
  * <p>Listens to the {@link RenderLevelStageEvent.Stage#AFTER_PARTICLES} stage,
  * which fires after entities and particles have been rendered and runs inside
  * the fabulous transparency target — ideal for bullet sprites and small 3d
- * models that should blend correctly with the world (设计文档 §渲染流程).</p>
+ * models that should blend correctly with the world.</p>
  *
  * <p>Each frame the dispatcher:</p>
  * <ol>
@@ -37,29 +37,29 @@ import org.yanbwe.modularshoot.network.ClientBulletSnapshot;
  *       {@link BulletRenderManager#getAllRenderObjects()}</li>
  *   <li>Fires {@link VisualTickHookDispatcher#dispatchVisualTick} for each
  *       bullet so registered trait hooks can mutate appearance in-flight
- *       (设计文档 §特性视觉钩子)</li>
+ *       </li>
  *   <li>Interpolates the bullet position between
  *       {@link BulletRenderObject#getPrevPosition()} and
  *       {@link BulletRenderObject#getPosition()} using a <em>time-based</em>
  *       factor — {@link BulletRenderObject#getInterpolationFactor(long)} —
  *       which grows from the last sync-packet arrival and saturates at 1
- *       (回弹修复; the pair is advanced by the server-tick clock, so the
+ *       (the pair is advanced by the server-tick clock, so the
  *       client-tick {@code partialTick} must not drive the lerp, see
  *       {@link RenderInterpolation#interpolationFactor})
- *       (设计文档 §位置插值, line 1242)</li>
+ *       </li>
  *   <li>Sorts the objects <em>back-to-front</em> by camera distance before
  *       drawing. The billboard RenderType does not write depth (a square
  *       sprite's fully-transparent corners must not occlude bullets behind
  *       it), so alpha blending — whose order is submission order — resolves
  *       which bullet draws in front of another: farthest first, nearer
- *       bullets overwrite them with their opaque spheres (透明遮挡修复)</li>
+ *       bullets overwrite them with their opaque spheres</li>
  *   <li>Dispatches to the appropriate renderer based on
  *       {@link BulletRenderObject#getRenderMode()}:
  *       <ul>
  *         <li>{@code billboard} → {@link BillboardRenderer} — builds a
  *             camera-facing quad, binds a custom RenderType (depth test,
  *             no depth write, alpha blend, no lighting), samples the texture
- *             (设计文档 §渲染流程, line 1240)</li>
+ *             </li>
  *         <li>{@code 3d} → Model3DRenderer </li>
  *       </ul>
  *   </li>
@@ -89,7 +89,7 @@ public final class BulletRenderDispatcher {
     private static final Vector4f WHITE_TINT = new Vector4f(1.0f, 1.0f, 1.0f, 1.0f);
 
     /**
-     * Reusable per-frame sort buffer (审查优化 P6): the render thread is
+     * Reusable per-frame sort buffer: the render thread is
      * single-threaded and the frame loop is strictly sequential, so one
      * shared list avoids the per-frame stream pipeline + list allocation of
      * {@code stream().sorted().toList()} while keeping the same stable
@@ -99,7 +99,7 @@ public final class BulletRenderDispatcher {
     private static final List<BulletRenderObject> SORT_BUFFER = new java.util.ArrayList<>();
 
     /**
-     * Reusable interpolation output (审查优化: 渲染热路径对象复用): the render
+     * Reusable interpolation output (渲染热路径对象复用): the render
      * thread is single-threaded and each bullet's interpolated position is
      * consumed synchronously within its draw, so one shared JOML
      * {@link Vector3d} avoids the per-frame-per-bullet {@code Vec3.lerp}
@@ -108,7 +108,7 @@ public final class BulletRenderDispatcher {
     private static final Vector3d INTERP_POS = new Vector3d();
 
     /**
-     * Reusable tint scratch (审查优化: 渲染热路径对象复用) for the copy-on-fade
+     * Reusable tint scratch (渲染热路径对象复用) for the copy-on-fade
      * layer path in {@link #renderByMode}, avoiding a fresh {@link Vector4f} per
      * fadable attach_layer each frame. Consumed synchronously by the billboard
      * draw, so reuse is safe on the single-threaded render thread.
@@ -160,12 +160,12 @@ public final class BulletRenderDispatcher {
         Vec3 cameraPos = camera.getPosition();
         float partialTick = event.getPartialTick().getGameTimeDeltaPartialTick(false);
         // One wall-clock read per frame: every bullet's interpolation factor
-        // uses the same "now" so the frame is internally consistent (回弹修复).
+        // uses the same "now" so the frame is internally consistent.
         long nowMillis = System.currentTimeMillis();
         PoseStack poseStack = event.getPoseStack();
         MultiBufferSource bufferSource = Minecraft.getInstance().renderBuffers().bufferSource();
 
-        // Near-camera translucency (系统七 §近相机距离透明度): read the
+        // Near-camera translucency: read the
         // client config once per frame — edits made in the in-game config
         // screen take effect on the next frame. When disabled, distanceAlpha
         // stays 1.0 for every bullet and the fade is a no-op.
@@ -173,7 +173,7 @@ public final class BulletRenderDispatcher {
         double fadeDistance = ModularShootClientConfig.getFadeDistance();
         float minOpacity = ModularShootClientConfig.getMinOpacity();
 
-        // Back-to-front ordering (透明遮挡修复): the billboard RenderType no
+        // Back-to-front ordering: the billboard RenderType no
         // longer writes depth, so alpha blending resolves bullet-over-bullet
         // occlusion — and blending order is submission order. Farthest bullets
         // must be drawn first so nearer opaque spheres overwrite them.
@@ -182,7 +182,7 @@ public final class BulletRenderDispatcher {
         for (BulletRenderObject renderObject : ordered) {
             // Fire visual-tick hooks so traits can mutate appearance before draw.
             // The snapshot supplies frozen stats/traits so hooks can make
-            // data-driven visual decisions (设计文档 §特性视觉钩子, line 1298).
+            // data-driven visual decisions.
             ClientBulletSnapshot snapshot = renderManager.getSnapshot(renderObject.getBulletId());
             VisualTickHookDispatcher.dispatchVisualTick(snapshot, renderObject);
 
@@ -207,7 +207,7 @@ public final class BulletRenderDispatcher {
      * <p>The billboard RenderType writes no depth — a square sprite's
      * fully-transparent corners must not occlude bullets behind it — so the
      * depth test can no longer decide which bullet draws in front of another;
-     * alpha blending does, and blending order is submission order (透明遮挡修复).
+     * alpha blending does, and blending order is submission order.
      * Farthest-first submission makes a nearer bullet's opaque sphere
      * (alpha = 1) correctly overwrite the farther bullet while its transparent
      * corners let it show through.</p>
@@ -235,8 +235,7 @@ public final class BulletRenderDispatcher {
 
     /**
      * Linearly interpolates between the bullet's previous and current position
-     * using the <em>time-based</em> interpolation factor (回弹修复, 设计文档
-     * §位置插值, line 1242).
+     * using the <em>time-based</em> interpolation factor.
      *
      * <p>The factor comes from {@link BulletRenderObject#getInterpolationFactor(long)}
      * — wall-clock time since the pair was last advanced by a sync packet,
@@ -270,11 +269,10 @@ public final class BulletRenderDispatcher {
      *
      * <p>The {@code billboard} branch delegates to {@link BillboardRenderer},
      * which builds a camera-facing quad, binds a custom RenderType (depth
-     * test, alpha blend, no lighting), and samples the texture
-     * (设计文档 §渲染流程, line 1240).</p>
+     * test, alpha blend, no lighting), and samples the texture.</p>
      * <p>The {@code 3d} branch delegates to {@link Model3DRenderer}, which
      * loads a vanilla static JSON model, rotates it to align with the bullet's
-     * flight direction, and draws it (设计文档 §渲染流程, line 1241).</p>
+     * flight direction, and draws it.</p>
      *
      * @param renderObject    the bullet to render
      * @param poseStack       the camera-space pose stack
@@ -286,7 +284,7 @@ public final class BulletRenderDispatcher {
      *                        reused {@link Vector3d} scratch from
      *                        {@link #INTERP_POS}; consumed synchronously)
      * @param distanceAlpha   the distance-based opacity multiplier in
-     *                        {@code [0.2, 1]} (系统七 §近相机距离透明度);
+     *                        {@code [0.2, 1]};
      *                        applied to the base draw and every attach_layer
      *                        draw, never written back to the render object
      */
@@ -316,9 +314,8 @@ public final class BulletRenderDispatcher {
         }
 
         // 2. attach_layer draws: each layer pushes its own pose per follow
-        // params (设计规格 §4.5). v1 supports billboard layers fully; a 3d
-        // layer is a no-op with a DEBUG log (explicit scope decision — see
-        // the task-10 note in the implementation plan).
+        // params. Billboard layers are fully supported; a 3d layer is a
+        // no-op with a DEBUG log.
         for (BulletRenderObject.LayerData layer : renderObject.getLayers()) {
             poseStack.pushPose();
             // offset relative to the base center
@@ -329,7 +326,7 @@ public final class BulletRenderDispatcher {
             // tint: null = white identity sentinel; copy-on-fade so the
             // shared record value is never mutated. The fade copy reuses the
             // shared SCRATCH_TINT (never the record value) because the draw is
-            // synchronous and consumes it immediately (审查优化: 对象复用).
+            // synchronous and consumes it immediately (对象复用).
             Vector4f layerTint = layer.tint() != null
                     ? layer.tint() : WHITE_TINT;
             if (distanceAlpha < 1.0F) {

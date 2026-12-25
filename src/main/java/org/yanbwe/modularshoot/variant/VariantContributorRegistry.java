@@ -1,6 +1,7 @@
 package org.yanbwe.modularshoot.variant;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -9,13 +10,13 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicLong;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.ai.attributes.AttributeModifier;
+import org.yanbwe.modularshoot.extension.ExtensionInvoker;
 
 /**
- * Registry and collection hub for {@link VariantContributor}s (机制四 §6.2
- * 来源 3).
+ * Registry and collection hub for {@link VariantContributor}s.
  *
  * <p>Provides the extension point where third-party mods (e.g. trinkets)
- * register weight modifiers for the per-shot variant pool (规格 §6.2). The
+ * register weight modifiers for the per-shot variant pool. The
  * framework itself registers zero contributors by default.</p>
  *
  * <p>The contributor list is a {@link CopyOnWriteArrayList} so that registration
@@ -69,10 +70,13 @@ public final class VariantContributorRegistry {
      *
      * @param contributor the contributor to register; must not be {@code null}
      */
-    public static void register(VariantContributor contributor) {
+    public static org.yanbwe.modularshoot.registry.RegistrationHandle register(VariantContributor contributor) {
         Objects.requireNonNull(contributor, "contributor");
         CONTRIBUTORS.add(contributor);
         VERSION.incrementAndGet();
+        return org.yanbwe.modularshoot.registry.RegistrationHandle.of("variant_contributors", null, () -> {
+            if (CONTRIBUTORS.remove(contributor)) { VERSION.incrementAndGet(); }
+        });
     }
 
     /**
@@ -82,21 +86,29 @@ public final class VariantContributorRegistry {
      * <p>Contributors run in registration order; each declared
      * "variant id &rarr; modifier" pair is appended to that id's list, so a
      * variant declared by several contributors ends up with all its modifiers
-     * in registration order (先注册的在前). The returned map is a
-     * {@link LinkedHashMap} preserving first-declaration order of the variant
-     * ids; lists are plain {@link ArrayList}s valid for the duration of the
-     * pool assembly.</p>
+     * in registration order (先注册的在前). The returned map preserves
+     * first-declaration order of the variant ids and, together with every
+     * value list, is an unmodifiable snapshot: later contributor changes are
+     * not reflected in a previously returned map.</p>
      *
-     * @return a map of variant id &rarr; weight modifiers; never {@code null},
-     *         empty when no contributors are registered
+     * @return an unmodifiable map of variant id &rarr; unmodifiable weight
+     *         modifier lists; never {@code null}, empty when no contributors
+     *         are registered
      */
     public static Map<ResourceLocation, List<AttributeModifier>> collect() {
         Map<ResourceLocation, List<AttributeModifier>> out = new LinkedHashMap<>();
         for (VariantContributor contributor : CONTRIBUTORS) {
-            contributor.contribute(
-                    (id, modifier) -> out.computeIfAbsent(id, key -> new ArrayList<>()).add(modifier));
+            ExtensionInvoker.run("variant_contributor:" + contributor.getClass().getName(),
+                    () -> contributor.contribute((id, modifier) -> {
+                        if (id == null || modifier == null) {
+                            return;
+                        }
+                        out.computeIfAbsent(id, key -> new ArrayList<>()).add(modifier);
+                    }));
         }
-        return out;
+        Map<ResourceLocation, List<AttributeModifier>> snapshot = new LinkedHashMap<>();
+        out.forEach((id, modifiers) -> snapshot.put(id, List.copyOf(modifiers)));
+        return Collections.unmodifiableMap(snapshot);
     }
 
     /**

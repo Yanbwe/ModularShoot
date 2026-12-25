@@ -20,7 +20,7 @@ import org.yanbwe.modularshoot.state.StateValueCodecs;
  * {@code data/<namespace>/modularshoot/states/<state_id>.json}. The vanilla
  * datapack registry mechanism resolves the path and feeds the parsed JSON
  * element to {@link StateDefinition#CODEC}; this class exposes the same
- * decode step as a reusable static method (设计文档 §状态数据包 JSON).</p>
+ * decode step as a reusable static method.</p>
  *
  * <p>All methods are pure: they have no side effects and do not touch any
  * registry. Post-load validation (checking domain and value_type validity
@@ -104,8 +104,7 @@ public final class StateJsonCodec {
      *   <li>{@code domain} is non-null (required field)</li>
      *   <li>{@code value_type} is non-null (required field)</li>
      *   <li>{@code default_value}'s runtime type matches
-     *       {@code value_type} (设计文档 §状态数据包 JSON —
-     *       "default_value 类型须与 value_type 匹配")</li>
+     *       {@code value_type} </li>
      * </ul>
      *
      * @param definition the state definition to check

@@ -98,7 +98,7 @@ public final class AttributeMetaDatapackLoader {
             return BindingValidation.ok(meta);
         }
         final String warning = buildUnboundWarning(logicalId, meta.binds());
-        DatapackErrorHandler.logReferenceWarning(logicalId, warning);
+        DatapackErrorHandler.logReferenceWarning(logicalId, "/binds", warning);
         return BindingValidation.unbound(meta, warning);
     }
 

@@ -19,14 +19,14 @@ import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.tick.LevelTickEvent;
 import org.yanbwe.modularshoot.ModularShoot;
-import org.yanbwe.modularshoot.ModularShootAPI;
+import org.yanbwe.modularshoot.api.ModularShootAPI;
 import org.yanbwe.modularshoot.attribute.AttributeResolver;
 import org.yanbwe.modularshoot.attribute.ModularShootAttributes;
 
 /**
  * {@code /modularshoot debug on|off} subcommand: toggles a live debug overlay
  * that continuously displays the executor's main-hand gun attribute values on
- * the action bar (设计文档 §调试命令).
+ * the action bar.
  *
  * <p>When {@code debug on} is executed the static {@link #debugMode} flag is
  * set to {@code true} and the executor's uuid is recorded in

@@ -2,36 +2,46 @@ package org.yanbwe.modularshoot.bullet;
 
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Holder;
+import net.minecraft.core.RegistryAccess;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.damagesource.DamageType;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
+import org.yanbwe.modularshoot.registry.gun.BulletStyle;
 
 /**
  * Per-bullet runtime record managed by {@link BulletManager}.
  *
- * <p>Holds the immutable-at-construction {@link BulletSnapshot} plus the
- * mutable flight state: position, direction, traveled distance and age. The
+ * <p>Holds a defensive copy of the firing-time {@link BulletSnapshot} plus
+ * the mutable flight state: position, direction, traveled distance and age.
+ * The copy is taken in the constructor, so later mutations of the caller's
+ * snapshot or builder never reach this bullet and two bullets never share
+ * stat, trait or state collections. The
  * position and direction are mutable so that trait hooks can implement custom
- * trajectories (tracking rounds, curved paths, etc.) (设计文档 §BulletRecord).</p>
+ * trajectories (tracking rounds, curved paths, etc.).</p>
  *
- * <p>As of the modifier-stacking redesign (设计规格 §2.1 "创建瞬间冻结"),
+ * <p>As of the modifier-stacking redesign,
  * this record also caches the bullet's {@link ComposedBulletStyle} computed
  * once at creation by {@link VisualCompositionService#compose}. Subsequent
  * {@code BulletSyncService.toFullBulletEntry} invocations re-read this
  * cached value rather than recomputing the composition each full-entry
  * sync — the composition is frozen for the bullet's entire lifetime, while
  * in-flight {@code onVisualTick} hooks that want to mutate appearance operate
- * on the client-side {@code BulletRenderObject} directly (spec §7.2 end).</p>
+ * on the client-side {@code BulletRenderObject} directly.</p>
  *
  * <p>Penetration dedup sets ({@code penetratedEntities},
  * {@code penetratedBlocks}) are per-bullet lifetime and prevent the same
- * target from being hit twice by one bullet (设计文档 §穿透去重).</p>
+ * target from being hit twice by one bullet.</p>
  */
-public final class BulletRecord {
+public final class BulletRecord implements org.yanbwe.modularshoot.api.BulletHandle {
 
     private final BulletSnapshot snapshot;
+    private final org.yanbwe.modularshoot.api.BulletSnapshot snapshotView;
     private final UUID shooter;
     private Vec3 position;
     private Vec3 direction;
@@ -65,8 +75,8 @@ public final class BulletRecord {
      * @param direction     initial flight direction; <em>automatically normalised</em>
      *                      (a zero-length vector degrades to {@link Vec3#ZERO})
      * @param bulletId      unique-per-dimension bullet id assigned by BulletManager
-     * @param composedStyle frozen visual composition computed once at creation
-     *                      (设计规格 §2.1); never {@code null} — both bullet
+     * @param composedStyle frozen visual composition computed once at creation;
+     * never {@code null} — both bullet
      *                      creation call sites
      *                      ({@code ShootingEngine.registerBullet},
      *                      {@code BulletManager.fireBullet}) supply a freshly
@@ -80,7 +90,8 @@ public final class BulletRecord {
             Vec3 direction,
             int bulletId,
             ComposedBulletStyle composedStyle) {
-        this.snapshot = snapshot;
+        this.snapshot = java.util.Objects.requireNonNull(snapshot, "snapshot").copy();
+        this.snapshotView = new ReadOnlySnapshotView(this.snapshot);
         this.shooter = shooter;
         this.position = position;
         this.direction = direction.normalize();
@@ -91,8 +102,16 @@ public final class BulletRecord {
                 "composedStyle must not be null — both bullet-creation sites supply one");
     }
 
-    public BulletSnapshot getSnapshot() {
-        return snapshot;
+    /**
+     * Returns a read-only view of this bullet's snapshot.
+     *
+     * <p>The view exposes no mutators; its stat and trait maps are
+     * unmodifiable. {@link org.yanbwe.modularshoot.api.BulletSnapshot#copy()}
+     * returns an independent snapshot of the same values.</p>
+     */
+    @Override
+    public org.yanbwe.modularshoot.api.BulletSnapshot getSnapshot() {
+        return snapshotView;
     }
 
     /** @return the creation-frozen visual composition; never {@code null}. */
@@ -156,7 +175,7 @@ public final class BulletRecord {
 
     /**
      * Sets the bullet's flight direction, <em>automatically normalising</em>
-     * the supplied vector (W11 fix).
+     * the supplied vector.
      *
      * <p>Step-length and hit-distance calculations both assume a unit-length
      * direction vector. Trait hooks that call this method with a non-normalised
@@ -197,7 +216,7 @@ public final class BulletRecord {
 
     /**
      * Returns an <em>unmodifiable view</em> of the dedup set of entity uuids
-     * already penetrated by this bullet (W14 fix).
+     * already penetrated by this bullet.
      *
      * <p>The returned {@link Set} rejects all mutating operations
      * ({@code add}, {@code remove}, {@code clear}). Callers that need to
@@ -216,7 +235,7 @@ public final class BulletRecord {
 
     /**
      * Returns an <em>unmodifiable view</em> of the dedup set of block
-     * positions already penetrated by this bullet (W14 fix).
+     * positions already penetrated by this bullet.
      *
      * <p>The returned {@link Set} rejects all mutating operations. Callers
      * that need to record a newly-penetrated block must use
@@ -231,7 +250,7 @@ public final class BulletRecord {
     }
 
     /**
-     * Records an entity as penetrated by this bullet (W14 fix — sanctioned
+     * Records an entity as penetrated by this bullet (the sanctioned
      * write path for the entity dedup set).
      *
      * <p>This is the only method that may mutate the internal
@@ -246,7 +265,7 @@ public final class BulletRecord {
     }
 
     /**
-     * Records a block as penetrated by this bullet (W14 fix — sanctioned
+     * Records a block as penetrated by this bullet (the sanctioned
      * write path for the block dedup set).
      *
      * <p>This is the only method that may mutate the internal
@@ -261,10 +280,88 @@ public final class BulletRecord {
     }
 
     /**
+     * Read-only projection handed to API callers and trait callbacks. It
+     * delegates reads to the record-owned defensive copy and never exposes
+     * the mutable implementation type.
+     */
+    private static final class ReadOnlySnapshotView implements org.yanbwe.modularshoot.api.BulletSnapshot {
+        private final BulletSnapshot delegate;
+
+        private ReadOnlySnapshotView(BulletSnapshot delegate) {
+            this.delegate = delegate;
+        }
+
+        @Override
+        public Map<ResourceLocation, Double> getStats() {
+            return delegate.getStats();
+        }
+
+        @Override
+        public Map<ResourceLocation, Boolean> getTraits() {
+            return delegate.getTraits();
+        }
+
+        @Override
+        public double getStat(ResourceLocation statId) {
+            return delegate.getStat(statId);
+        }
+
+        @Override
+        public boolean getTrait(ResourceLocation traitId) {
+            return delegate.getTrait(traitId);
+        }
+
+        @Override
+        @Nullable
+        public Holder<DamageType> getDamageType() {
+            return delegate.getDamageType();
+        }
+
+        @Override
+        public <T> T getState(ResourceLocation stateId) {
+            return delegate.getState(stateId);
+        }
+
+        @Override
+        public <T> T getState(ResourceLocation stateId, RegistryAccess registryAccess) {
+            return delegate.getState(stateId, registryAccess);
+        }
+
+        @Override
+        @Nullable
+        public UUID getShooter() {
+            return delegate.getShooter();
+        }
+
+        @Override
+        @Nullable
+        public ResourceLocation getGunId() {
+            return delegate.getGunId();
+        }
+
+        @Override
+        @Nullable
+        public UUID getGunInstanceUuid() {
+            return delegate.getGunInstanceUuid();
+        }
+
+        @Override
+        @Nullable
+        public BulletStyle getVariantStyleOverride() {
+            return delegate.getVariantStyleOverride();
+        }
+
+        @Override
+        public org.yanbwe.modularshoot.api.BulletSnapshot copy() {
+            return delegate.copy();
+        }
+    }
+
+    /**
      * Callback notified by {@link BulletRecord#setPosition} whenever the
      * bullet's position changes, so the owning {@link BulletManager} can keep
-     * the per-chunk spatial index consistent across chunk boundaries
-     * (阶段 2 / 任务 2.1). Package-private: only {@link BulletManager} wires
+     * the per-chunk spatial index consistent across chunk boundaries.
+     * Package-private: only {@link BulletManager} wires
      * and consumes it.
      */
     @FunctionalInterface

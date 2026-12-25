@@ -13,8 +13,7 @@ import org.joml.Vector3f;
 import org.joml.Vector4f;
 
 /**
- * Renders a billboard (camera-facing quad) for a single in-flight bullet
- * (设计文档 §渲染流程, line 1240).
+ * Renders a billboard (camera-facing quad) for a single in-flight bullet.
  *
  * <p>Constructs a 4-vertex quad oriented to face the camera using the
  * camera's right and up vectors, then submits it through the custom
@@ -68,7 +67,7 @@ public final class BillboardRenderer {
     private static final Vector4f WHITE_TINT = new Vector4f(1.0f, 1.0f, 1.0f, 1.0f);
 
     /**
-     * Reusable tint scratch (审查优化: 渲染热路径对象复用) for the copy-on-fade
+     * Reusable tint scratch (渲染热路径对象复用) for the copy-on-fade
      * path in {@link #render}, avoiding a fresh {@link Vector4f} per fadable
      * bullet each frame. The draw is synchronous and consumes the tint
      * immediately, so reuse is safe on the single-threaded render thread. The
@@ -86,7 +85,7 @@ public final class BillboardRenderer {
      * callers may safely invoke this for every bullet regardless of whether
      * a texture was assigned.</p>
      *
-     * <p><b>Near-camera translucency</b> (系统七 §近相机距离透明度): the
+     * <p><b>Near-camera translucency</b>: the
      * {@code distanceAlpha} multiplier is folded into the tint's alpha
      * channel before drawing. The composed tint held by the render object is
      * never mutated — a fresh {@link Vector4f} is built when the fade is
@@ -124,7 +123,7 @@ public final class BillboardRenderer {
             return;
         }
         // Base draw: scale from renderObject, tint from composedTint
-        // (null = white identity sentinel, 设计规格 §4.5).
+        // (null = white identity sentinel).
         float halfSize = renderObject.getScale() * HALF_SIZE_FACTOR;
         Vector4f tint = renderObject.getComposedTint() != null
                 ? renderObject.getComposedTint() : WHITE_TINT;
@@ -144,7 +143,7 @@ public final class BillboardRenderer {
      * {@code attach_layer} draw in
      * {@link BulletRenderDispatcher#renderByMode} — the dispatcher pushes its
      * own pose for offset/follow transforms before calling this method, so a
-     * layer renders at the layer's own local origin (设计规格 §4.5).</p>
+     * layer renders at the layer's own local origin.</p>
      *
      * @param texture      the billboard texture path, never {@code null}
      * @param halfSize     the quad half-size in blocks (already scale-applied)

@@ -5,8 +5,7 @@ import com.mojang.serialization.codecs.RecordCodecBuilder;
 import net.minecraft.resources.ResourceLocation;
 
 /**
- * Immutable binding of a vanilla item id to a plugin entry id (设计规格
- * 物品绑定系统 §3.1).
+ * Immutable binding of a vanilla item id to a plugin entry id.
  *
  * <p>Like {@link GunItemBinding}, the binding is <strong>item-id level</strong>:
  * it applies to every instance of the bound item, and the entry key under which

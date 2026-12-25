@@ -18,6 +18,7 @@ import org.jetbrains.annotations.Nullable;
 import org.yanbwe.modularshoot.ModularShoot;
 import org.yanbwe.modularshoot.attribute.AttributeModifierService;
 import org.yanbwe.modularshoot.component.GunData;
+import org.yanbwe.modularshoot.component.GunModifierFreshness;
 import org.yanbwe.modularshoot.component.ModularShootDataComponents;
 import org.yanbwe.modularshoot.component.PluginInstance;
 import org.yanbwe.modularshoot.plugin.event.PostPluginInstallEvent;
@@ -27,8 +28,7 @@ import org.yanbwe.modularshoot.shooting.ModifierVersionAntiCheat;
 import org.yanbwe.modularshoot.util.GunRecognition;
 
 /**
- * Server-side gun-data sync orchestrator (设计文档 §GunSyncS2CPacket 触发时机,
- * lines 2043-2047).
+ * Server-side gun-data sync orchestrator.
  *
  * <p>Monitors four trigger scenarios and, when the player's main-hand item is a
  * framework gun, builds a {@link GunSyncS2CPacket} from the gun's
@@ -53,8 +53,7 @@ import org.yanbwe.modularshoot.util.GunRecognition;
  *       {@link PlayerEvent.PlayerLoggedInEvent} for a full initial sync, and
  *       additionally refreshes the {@code ATTRIBUTE_MODIFIERS} component on
  *       every gun stack in the player's inventory so already-issued guns pick
- *       up definition changes that happened while the player was offline
- *       (设计文档 §惰性刷新路径 K2).</li>
+ *       up definition changes that happened while the player was offline.</li>
  *   <li><b>Per-gun state modified by hooks</b> &mdash; hooks write state via
  *       {@link org.yanbwe.modularshoot.state.GunState} accessors, which flag
  *       the gun through
@@ -75,7 +74,7 @@ import org.yanbwe.modularshoot.util.GunRecognition;
  * {@link org.yanbwe.modularshoot.bullet.BulletTickHandler}.</p>
  *
  * <h2>State tracking</h2>
- * <p>The static map {@link #previousMainHandGun} is intentionally static
+ * <p>The static map {@link #previousMainHand} is intentionally static
  * because {@link EventBusSubscriber} classes are never instantiated &mdash;
  * all state must live on the class. Entries are cleaned up on
  * {@link PlayerEvent.PlayerLoggedOutEvent} to prevent unbounded growth.
@@ -96,7 +95,7 @@ public final class GunSyncService {
      * <p>The slot is tracked in addition to the uuid because copied gun
      * stacks share the same {@code gunInstanceUuid} — switching between two
      * copies would otherwise be invisible to the uuid comparison and no sync
-     * would fire (描边污染修复).</p>
+     * would fire.</p>
      */
     private record MainHandTrack(int hotbarSlot, UUID gunUuid) {
     }
@@ -105,13 +104,12 @@ public final class GunSyncService {
 
     /**
      * Per-(player, gun) last-synced state, used to build the minimal state
-     * diff on the throttled state-flush path (阶段 2 / 任务 2.3 §GunSync 状态
-     * diff). Keyed by a stable pair so a structural full sync for a new gun
+     * diff on the throttled state-flush path. Keyed by a stable pair so a structural full sync for a new gun
      * never diffs against the previous gun's state. Cleaned up on logout.
      *
      * <p>Package-private so the prune seam
      * {@link #pruneStaleBaselines(Map, UUID, UUID)} can be unit-tested
-     * headlessly (阶段 7 / 任务 7.1 — 最小可测 seam).</p>
+     * headlessly.</p>
      */
     record PlayerStateKey(UUID playerUuid, UUID gunUuid) {
     }
@@ -131,7 +129,7 @@ public final class GunSyncService {
      * lazily refreshes the {@code ATTRIBUTE_MODIFIERS} component on every gun
      * stack the player already carries.
      *
-     * <p>The modifier refresh (设计文档 §惰性刷新路径 K2) ensures that guns
+     * <p>The modifier refresh  ensures that guns
      * issued before a definition change (e.g. a datapack reload, a plugin
      * definition edit, or an attribute-meta default update) automatically pick
      * up the new values on the player's next login, without requiring a
@@ -153,8 +151,10 @@ public final class GunSyncService {
         if (!(event.getEntity() instanceof ServerPlayer player)) {
             return;
         }
-        syncToPlayer(player);
+        // Refresh stale modifiers first so the sync below already
+        // carries the bumped modifierVersion and the new definition generation.
         refreshInventoryGunModifiers(player);
+        syncToPlayer(player);
         // Seed the previous-tick tracking so the first PlayerTickEvent.Post
         // does not re-sync the same gun the login handler just synced.
         UUID currentGunUuid = readMainHandGunUuid(player);
@@ -240,7 +240,7 @@ public final class GunSyncService {
      *
      * <p>Also cascades cleanup to the fire-rate controller and modifier-version
      * anti-cheat, whose per-player state maps would otherwise retain entries
-     * for disconnected players indefinitely (内存泄漏修复).</p>
+     * for disconnected players indefinitely.</p>
      *
      * @param event the logout event
      */
@@ -292,7 +292,7 @@ public final class GunSyncService {
     /**
      * Builds and sends a minimal {@link GunStateDiff} state-patch
      * {@link GunSyncS2CPacket} for the player's main-hand gun, sending only
-     * the state keys that changed since the last sync (阶段 2 / 任务 2.3).
+     * the state keys that changed since the last sync.
      *
      * <p>Used by the throttled per-gun state flush path
      * ({@link org.yanbwe.modularshoot.state.GunSyncTickHandler}), where the
@@ -341,12 +341,12 @@ public final class GunSyncService {
      * Records the current gun state as the last-synced baseline for a player's
      * gun, so a later {@link #syncStateToPlayer} diffs against it.
      *
-     * <p><b>Defensive copy (审查修复).</b> The baseline is a {@code copy()} of
+     * <p><b>Defensive copy.</b> The baseline is a {@code copy()} of
      * the gun's live state rather than a reference, so in-place server-side
      * mutations of the gun's {@code GunData.state()} between syncs cannot
      * corrupt the stored diff base.</p>
      *
-     * <p><b>Prune (阶段 7 / 任务 7.1).</b> Because a player can switch between
+     * <p><b>Prune.</b> Because a player can switch between
      * many guns across a session, each structural full sync also drops any
      * other gun-uuid baselines held for the same player (we can only ever diff
      * the single current main-hand gun). This prevents {@link #LAST_SYNCED_STATE}
@@ -375,10 +375,10 @@ public final class GunSyncService {
      * <p>Because a player can switch between many guns across a session and
      * only the single current main-hand gun is ever diffed against, other
      * gun-uuid baselines for the same player are dead weight that would
-     * otherwise accumulate (阶段 7 / 任务 7.1). The official
+     * otherwise accumulate. The official
      * {@link PlayerStateKey} nest is package-private so this pure map operation
      * can be unit-tested headlessly without constructing a
-     * {@link ServerPlayer} (阶段 7 / 任务 7.1 — 最小可测 seam).</p>
+     * {@link ServerPlayer}.</p>
      *
      * @param map           the last-synced-state map to prune (mutated in place)
      * @param playerUuid    the player whose stale baselines are removed
@@ -395,7 +395,7 @@ public final class GunSyncService {
      * Refreshes the {@code ATTRIBUTE_MODIFIERS} component on every gun stack
      * in the player's main inventory and offhand slot.
      *
-     * <p>Implements the K2 lazy-refresh path (设计文档 §惰性刷新路径): on
+     * <p>Implements the lazy-refresh path: on
      * login, each carried gun stack is reconciled with the current gun/plugin
      * definitions so already-issued guns follow definition changes without a
      * re-issue. The 36-slot main inventory ({@code getInventory().items}) and
@@ -406,11 +406,22 @@ public final class GunSyncService {
      *               {@code null}
      */
     private static void refreshInventoryGunModifiers(ServerPlayer player) {
-        // Single shared inventory-refresh implementation (阶段 5 / 任务 5.2,
-        // 合并刷新路径): ReloadBehaviorHandler's reload path delegates to the
-        // same method, so the reload and login refreshes behave identically.
+        // Single shared modifier-recompute implementation:
+        // the reload path and this login path both delegate to
+        // AttributeModifierService.refreshGunModifiersInInventory.
+        RegistryAccess access = player.registryAccess();
         AttributeModifierService.refreshGunModifiersInInventory(
-                player.getInventory().items, player.getOffhandItem(), player.registryAccess());
+                player.getInventory().items, player.getOffhandItem(), access);
+        // The shared scan recomputed the modifiers but knows nothing
+        // about definition generations. Stamp every stale gun with the current
+        // generation, modifierVersion + 1 and a fresh revision so the sync that
+        // follows forces a client resync. Fresh guns are not written at all.
+        // Guns in chests/shulker boxes/item entities or offline inventories are
+        // not covered here and refresh lazily on their next read or fire.
+        for (ItemStack stack : player.getInventory().items) {
+            GunModifierFreshness.recordModifiersRefreshed(stack);
+        }
+        GunModifierFreshness.recordModifiersRefreshed(player.getOffhandItem());
     }
 
     /**

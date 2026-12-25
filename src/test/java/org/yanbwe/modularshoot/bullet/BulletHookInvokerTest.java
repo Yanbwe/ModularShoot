@@ -6,6 +6,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.yanbwe.modularshoot.trait.TraitHookRegistryTestSupport;
 import org.yanbwe.modularshoot.trait.TraitCallbacks;
 import org.yanbwe.modularshoot.trait.TraitHookRegistry;
 import org.yanbwe.modularshoot.trait.TraitHookType;
@@ -51,7 +52,7 @@ class BulletHookInvokerTest {
 
     @BeforeEach
     void clearRegistry() {
-        TraitHookRegistry.clear();
+        TraitHookRegistryTestSupport.clear();
     }
 
     // ------------------------------------------------------------------

@@ -15,8 +15,7 @@ import org.yanbwe.modularshoot.component.PluginInstance;
 import org.yanbwe.modularshoot.plugin.PluginTypeRegistry;
 
 /**
- * Graceful-degradation handler for missing plugin type (category) definitions
- * (设计文档 §种类定义丢失降级, lines 2332-2343).
+ * Graceful-degradation handler for missing plugin type (category) definitions.
  *
  * <p>The {@code modularshoot:plugin_types} registry is datapack-driven and
  * hot-reloadable. A reload can remove a category definition while plugin
@@ -94,7 +93,7 @@ public final class PluginTypeDegradationHandler {
 
     /**
      * Returns the grey "{@code [未知种类]}" component used as the display name
-     * for a degraded plugin-type group (设计文档 line 2338), localised via the
+     * for a degraded plugin-type group, localised via the
      * {@code modularshoot.tooltip.unknown_type} key (English: "Unknown type").
      *
      * <p>This is a fresh component on every call; callers may freely append to
@@ -110,7 +109,7 @@ public final class PluginTypeDegradationHandler {
     /**
      * Returns the grey "{@code 可安装至: 未知}" component used for a plugin
      * item's "installable into" tooltip line when every matching category is
-     * missing (设计文档 line 2334), localised via the
+     * missing, localised via the
      * {@code modularshoot.tooltip.installable_unknown} key (English:
      * "Installs into: unknown").
      *
@@ -132,9 +131,8 @@ public final class PluginTypeDegradationHandler {
      * <p>Used by the plugin item tooltip "可安装至" line: when the line
      * reverse-looks-up tags for each candidate category, already-lost types
      * are excluded from the result so the line never references a missing
-     * category (设计文档 line 2332). When this method returns an empty list
-     * the caller should render {@link #getDegradedInstallTarget()} instead
-     * (设计文档 line 2334).</p>
+     * category. When this method returns an empty list
+     * the caller should render {@link #getDegradedInstallTarget()} instead.</p>
      *
      * @param typeIds        the candidate category ids; must not be
      *                       {@code null}
@@ -162,13 +160,12 @@ public final class PluginTypeDegradationHandler {
      * degraded group — when non-empty — is always the last entry, keyed by
      * {@link #UNKNOWN_TYPE_ID}. Tooltip plugin-bar renderers can iterate the
      * map in order and render the final group with the grey
-     * {@link #getDegradedTypeName()} label (设计文档 line 2338).</p>
+     * {@link #getDegradedTypeName()} label.</p>
      *
      * <p>Because grouping is recomputed on every call, a plugin whose
      * category definition returns (e.g. after a reload) is automatically
      * placed back into its correct valid group — no persisted flag is
-     * stored, so the tooltip recovers on the next re-query (设计文档 line
-     * 2343).</p>
+     * stored, so the tooltip recovers on the next re-query.</p>
      *
      * @param plugins        the installed plugin instances to group; must not
      *                       be {@code null}

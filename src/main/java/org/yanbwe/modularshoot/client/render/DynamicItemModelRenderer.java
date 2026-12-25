@@ -18,12 +18,12 @@ import org.joml.Vector4f;
  * Renders a 2D item texture with the vanilla flat-item extrusion, driven
  * entirely by dynamic textures.
  *
- * <p>The design doc (§渲染器) mandates the vanilla item rendering pipeline
+ * <p>The vanilla item rendering pipeline is used
  * with automatic texture extrusion. Vanilla achieves this by baking
  * {@code item/generated} models into extruded quads at resource-load time —
  * a pipeline that cannot reference runtime-composited textures
  * ({@link DynamicGunTextureCache}). This class replicates the <em>visual
- * output</em> of that bake (设计文档 §枪械纹理: 原版物品渲染管线的立体化效果)
+ * output</em> of that bake 
  * for a single dynamic texture by drawing the complete quad geometry built
  * by {@link SideQuadBuilder}: the front face at {@code z = 8.5} and the back
  * face at {@code z = 7.5} (mirroring {@code ItemModelGenerator}'s
@@ -90,7 +90,7 @@ public final class DynamicItemModelRenderer {
      * on top of the same quads with the per-frame tint as vertex colour —
      * texture &times; vertex colour yields the tint, so a dynamically
      * coloured whole-gun outline is rendered without re-compositing or
-     * re-uploading any texture (设计文档 §动态描边).</p>
+     * re-uploading any texture.</p>
      *
      * <p><b>Geometry:</b> the quad list is the complete item geometry —
      * front and back faces (the content rect, plus the padded outline ring

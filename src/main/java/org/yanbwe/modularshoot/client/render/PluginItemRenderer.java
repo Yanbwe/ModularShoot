@@ -12,7 +12,7 @@ import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.world.item.ItemDisplayContext;
 import net.minecraft.world.item.ItemStack;
 import net.neoforged.neoforge.client.extensions.common.IClientItemExtensions;
-import org.yanbwe.modularshoot.ModularShootAPI;
+import org.yanbwe.modularshoot.api.ModularShootAPI;
 import org.yanbwe.modularshoot.plugin.PluginDefinition;
 import org.yanbwe.modularshoot.registry.gun.TextureScaleMode;
 
@@ -114,7 +114,8 @@ public final class PluginItemRenderer extends BlockEntityWithoutLevelRenderer im
         }
 
         PluginDefinition definition =
-                ModularShootAPI.getPluginDefinition(minecraft.level.registryAccess(), pluginId).orElse(null);
+                ModularShootAPI.getPluginDefinition(minecraft.level.registryAccess(), pluginId)
+                        .map(org.yanbwe.modularshoot.api.PluginView::definition).orElse(null);
         if (definition == null) {
             DynamicItemModelRenderer.renderMissing(stack, context, poseStack, bufferSource, light, overlay);
             return;

@@ -23,20 +23,18 @@ import net.minecraft.world.phys.shapes.CollisionContext;
 import org.yanbwe.modularshoot.attribute.ModularShootAttributes;
 
 /**
- * Continuous collision detection for in-flight bullets
- * (设计文档 §子弹飞行与碰撞检测).
+ * Continuous collision detection for in-flight bullets.
  *
  * <p>For each tick the bullet advances from {@code prevPos} to {@code curPos}.
  * This detector finds the <em>nearest</em> hit along that step — comparing the
  * first block intersection ({@code dBlock}) with the first entity intersection
  * ({@code dEntity}) and returning the closer one. "最近命中" semantics:
  * {@code dEntity < dBlock} → entity hit; {@code dBlock ≤ dEntity} → block hit;
- * neither → no hit. This avoids "same-tick wall-bang plus entity hit" ambiguity
- * (设计文档 §取更近者).</p>
+ * neither → no hit. This avoids "same-tick wall-bang plus entity hit" ambiguity.</p>
  *
  * <h2>bullet_size handling</h2>
  * <p>The bullet's collision volume is a sphere of radius {@code bullet_size}
- * swept along the step, forming a <em>capsule</em> (设计文档 §胶囊体连续碰撞).
+ * swept along the step, forming a <em>capsule</em>.
  * This implementation uses two well-known simplifications:</p>
  * <ul>
  *   <li><b>bullet_size = 0</b> — the swept volume degenerates to a line segment
@@ -55,7 +53,7 @@ import org.yanbwe.modularshoot.attribute.ModularShootAttributes;
  *
  * <h2>Penetration dedup</h2>
  * <p>Entities already in {@link BulletRecord#getPenetratedEntities()} and the
- * shooter are skipped (设计文档 §穿透去重). Blocks already in
+ * shooter are skipped. Blocks already in
  * {@link BulletRecord#getPenetratedBlocks()} are skipped by re-clipping past
  * them, so a slow bullet resting inside a penetrated block does not re-hit it
  * every tick. The dedup sets are <em>written</em> by the penetration layer
@@ -83,10 +81,10 @@ public final class CollisionDetector {
      * Per-tick per-chunk entity query result: the query box used for the
      * {@link Level#getEntitiesOfClass} call and the candidate entities it
      * returned. Candidates are reused by every bullet in the same chunk whose
-     * search box is contained in {@link #box()} (设计文档 §空间分区).
+     * search box is contained in {@link #box()}.
      *
      * <p>Package-visible: {@link BulletTickHandler} holds the per-tick cache
-     * map of this type (设计文档 §空间分区).</p>
+     * map of this type.</p>
      */
     record ChunkEntityQuery(AABB box, List<LivingEntity> entities) {
     }
@@ -96,7 +94,7 @@ public final class CollisionDetector {
 
     /**
      * Detects the nearest collision along the bullet's {@code [prevPos, curPos]}
-     * step, comparing block and entity hits (设计文档 §最近命中语义).
+     * step, comparing block and entity hits.
      *
      * @param level   the server level to query blocks/entities in
      * @param bullet  the bullet record (supplies snapshot, shooter, dedup sets)
@@ -153,7 +151,7 @@ public final class CollisionDetector {
 
     /**
      * Detects the nearest non-penetrated block hit along the step using vanilla
-     * {@link Level#clip(ClipContext)} (设计文档 §方块 raycast).
+     * {@link Level#clip(ClipContext)}.
      *
      * <p>Both {@code bullet_size = 0} and {@code bullet_size > 0} use the
      * centre-line clip; the radius-based block expansion is a documented
@@ -176,7 +174,7 @@ public final class CollisionDetector {
 
     /**
      * Raycasts {@code [from, to]} against world colliders, skipping any block
-     * whose position is in {@code penetrated} (设计文档 §穿透去重 — 方块).
+     * whose position is in {@code penetrated}.
      *
      * <p>When the nearest hit is a penetrated block, the ray start is nudged
      * just past the hit point and the clip repeats, until a non-penetrated
@@ -324,8 +322,7 @@ public final class CollisionDetector {
 
     /**
      * Iterates candidate entities and returns the nearest ray-hit on an
-     * (inflated) hitbox, skipping already-penetrated entities and the shooter
-     * (设计文档 §穿透去重 — 实体).
+     * (inflated) hitbox, skipping already-penetrated entities and the shooter.
      *
      * @param entities    candidate {@link LivingEntity} instances near the path
      * @param bullet      the bullet record (supplies shooter + dedup set)
@@ -350,7 +347,7 @@ public final class CollisionDetector {
             if (!searchAABB.intersects(entity.getBoundingBox())) {
                 continue;
             }
-            // 审查优化 P7: bulletSize == 0（默认值）时直接对未膨胀的 AABB
+            // bulletSize == 0（默认值）时直接对未膨胀的 AABB
             // clip，避免为每个候选实体分配一个 inflate 出的新 AABB。
             Optional<Vec3> hitOpt = (bulletSize == 0.0
                     ? entity.getBoundingBox()
@@ -369,7 +366,7 @@ public final class CollisionDetector {
 
     /**
      * Determines whether an entity should be skipped during entity collision
-     * detection (设计文档 §穿透去重).
+     * detection.
      *
      * <p>An entity is skipped when it is dead, already in the bullet's
      * penetrated-entities set, or is the shooter (null-safe comparison).</p>

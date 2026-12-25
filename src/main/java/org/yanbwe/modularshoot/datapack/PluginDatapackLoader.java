@@ -21,26 +21,25 @@ import org.yanbwe.modularshoot.registry.ModularShootRegistries;
  * {@link PluginDefinition} entries, this class performs a secondary
  * validation pass: it checks that each entry's {@code tags} list is
  * non-empty so the plugin can match categories via tag intersection, that
- * each modifier's {@code operation} is legal, and that no two modifiers
- * within the same plugin target the same attribute
- * (设计文档 §插件数据包 JSON and §数据包JSON加载失败错误处理).</p>
+ * each modifier's {@code operation} is legal, and that duplicate modifiers
+ * sharing one {@code (attribute, modifierId)} key are reported (the later
+ * declaration wins, using the same {@link PluginModifierMerger} as runtime).</p>
  *
  * <h2>Degradation policy</h2>
  * <p>When {@code tags} is empty, the entry is <strong>still considered
  * registered</strong> — it is not removed from the {@code plugins}
  * registry. Instead, the validation returns a {@link PluginValidationResult}
- * carrying a warning marker (设计文档 §插件数据包 JSON). The plugin simply
+ * carrying a warning marker. The plugin simply
  * cannot match any category until tags are added.</p>
  *
  * <p>This class is a pure validator: it returns
  * {@link PluginValidationResult} objects and never logs directly. The
- * {@code DatapackErrorHandler} (子任务08) consumes the returned results to
+ * {@code DatapackErrorHandler}  consumes the returned results to
  * emit the actual {@code WARN}/{@code ERROR} log lines, keeping validation
  * and logging concerns separated.</p>
  *
  * <p>All query methods take a {@link RegistryAccess} so the caller supplies
- * the correct runtime view (the registry is empty on the main menu — 设计文档
- * §加载顺序). Each method is under 50 lines (设计文档 §函数&lt;50行). The
+ * the correct runtime view (the registry is empty on the main menu). Each method is under 50 lines. The
  * class is not instantiable.</p>
  *
  * @see PluginDefinition
@@ -184,22 +183,25 @@ public final class PluginDatapackLoader {
     }
 
     /**
-     * Flags duplicate attribute targets within the same plugin's modifier
-     * list as a non-fatal warning.
+     * Flags modifiers superseded within the same plugin's modifier list as a
+     * non-fatal warning.
      *
      * <p>The framework assigns all modifiers from one plugin instance the
-     * same stable modifier id (derived from the instance uuid). Vanilla's
-     * {@code AttributeInstance.addModifier} uses {@code putIfAbsent} keyed
-     * by (attribute, id) and throws {@code IllegalArgumentException} when a
-     * second modifier with the same id is applied to the same attribute.
-     * Without this check a datapack author who declares two modifiers
-     * targeting the same attribute would crash the game at runtime when the
-     * plugin is installed and the gun is refreshed.</p>
+     * same stable modifier id (derived from the plugin id and its occurrence
+     * index on the gun). Vanilla identifies modifiers by
+     * {@code (attribute, id)}. Declarations that collide on that key are
+     * deduplicated by {@link PluginModifierMerger}: attributes are normalized
+     * first and the later declaration wins.</p>
      *
      * <p>The runtime layer ({@code AttributeModifierService.addPluginModifiers})
-     * also deduplicates defensively, so this warning is advisory: it informs
-     * the author that only the first modifier per attribute will take
-     * effect.</p>
+     * calls the same helper, so this warning describes exactly which earlier
+     * declarations are superseded at runtime.</p>
+     *
+     * <p>The warning intentionally names only the attribute, not a modifier
+     * index: this loader sees the tolerant decoded list, which omits entries
+     * with malformed attributes. Indexed {@code /modifiers/<n>/attribute}
+     * diagnostics belong to the raw-resource scan, which knows the original
+     * array positions.</p>
      *
      * @param pluginId   the plugin id, used in the warning message
      * @param definition the definition whose modifiers are checked
@@ -207,13 +209,13 @@ public final class PluginDatapackLoader {
      */
     private static void validateDuplicateAttributes(
             ResourceLocation pluginId, PluginDefinition definition, List<String> warnings) {
-        Set<String> seen = new HashSet<>();
-        for (PluginModifier modifier : definition.modifiers()) {
-            if (!seen.add(modifier.attribute())) {
-                warnings.add("Plugin '" + pluginId + "': multiple modifiers target attribute '"
-                        + modifier.attribute() + "'; only the first will take effect "
-                        + "(all modifiers from one plugin instance share a single id).");
-            }
+        PluginModifierMerger.Result result = PluginModifierMerger.mergeForInstance(
+                pluginId, definition.modifiers());
+        for (PluginModifierMerger.Keyed superseded : result.superseded()) {
+            warnings.add("Plugin '" + pluginId + "': duplicate modifier for attribute '"
+                    + superseded.attribute()
+                    + "' is superseded by a later declaration with the same "
+                    + "(attribute, id); the later declaration takes effect.");
         }
     }
 }

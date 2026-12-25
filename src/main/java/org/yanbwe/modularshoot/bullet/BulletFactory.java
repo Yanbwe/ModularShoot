@@ -12,15 +12,13 @@ import org.yanbwe.modularshoot.util.GunResolver;
 import java.util.UUID;
 
 /**
- * Owns the <em>creation</em> half of the bullet system (阶段 6 / 任务 6.3).
+ * Owns the <em>creation</em> half of the bullet system.
  *
- * <p>Before the responsibility split, {@link BulletManager#fireBullet} mixed
- * four concerns into one method: unique-id allocation, gun back-tracking
- * ({@link GunResolver} reverse inventory scan), full visual composition
- * ({@link VisualCompositionService#compose}) and network marking
+ * <p>This class owns the creation concerns: unique-id allocation, gun
+ * back-tracking ({@link GunResolver} reverse inventory scan), full visual
+ * composition ({@link VisualCompositionService#compose}) and network marking
  * ({@link org.yanbwe.modularshoot.network.BulletSyncService#markBulletCreated}).
- * This class takes the creation concerns so that {@link BulletManager} becomes
- * a pure storage/retrieval index.</p>
+ * {@link BulletManager} stays a pure storage/retrieval index.</p>
  *
  * <p>Responsibilities here:</p>
  * <ul>
@@ -32,14 +30,14 @@ import java.util.UUID;
  *       the firing gun is reverse-looked-up from the snapshot's gun instance
  *       uuid via {@link GunResolver}.</li>
  *   <li><b>Visual composition</b> &mdash; {@link #composer} is invoked exactly
- *       once at creation (spec §2.1 "创建瞬间冻结") and the result is frozen on
+ *       once at creation  and the result is frozen on
  *       the produced {@link BulletRecord}.</li>
  *   <li><b>Registration</b> &mdash; the produced record is registered with the
  *       owning {@link BulletManager} (id + spatial index).</li>
  * </ul>
  *
  * <p><b>Deliberately <em>not</em> done here</b>: network marking. The
- * short-life guarantee (D-03) is the caller's / {@link CreationCoordinator}'s
+ * short-life guarantee is the caller's / {@link CreationCoordinator}'s
  * concern, so this factory stays a pure creator and can be unit-tested headlessly
  * with a stubbed {@link Composer}.</p>
  */
@@ -95,7 +93,7 @@ public final class BulletFactory {
      * composes the visual style once, constructs the record and registers it
      * with {@code manager}.</p>
      *
-     * <p>This method performs <b>no network marking</b> (D-03 created-this-tick
+     * <p>This method performs <b>no network marking</b> (the created-this-tick
      * bookkeeping). The caller or {@link CreationCoordinator#fireBullet} is
      * responsible for that, keeping the factory a pure creator.</p>
      *
@@ -111,8 +109,10 @@ public final class BulletFactory {
      * @param shooter        the shooter uuid, or {@code null} for ownerless
      * @param gunData        the firing gun's data, or {@code null} to
      *                       back-track it from the snapshot
-     * @return the newly created, already-registered {@link BulletRecord}
+     * @return the newly created, already-registered {@link BulletRecord}, or
+     *         {@code null} when the active-bullet budget rejected it
      */
+    @Nullable
     public BulletRecord createAndRegister(
             BulletManager manager,
             @Nullable Level level,
@@ -129,7 +129,11 @@ public final class BulletFactory {
         }
         ComposedBulletStyle composed = composer.compose(registryAccess, snapshot, effectiveGunData);
         BulletRecord bullet = new BulletRecord(snapshot, shooter, position, direction, bulletId, composed);
-        manager.addBullet(bullet);
+        if (!manager.addBullet(bullet)) {
+            // Budget rejected the bullet: the record was never indexed and is
+            // discarded (its id stays consumed, ids are never reused).
+            return null;
+        }
         return bullet;
     }
 

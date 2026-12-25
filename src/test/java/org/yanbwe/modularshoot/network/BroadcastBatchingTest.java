@@ -49,8 +49,8 @@ class BroadcastBatchingTest {
     void sameTickHitsAreGroupedIntoOneBatchPerNearbyPlayer() {
         UUID playerId = UUID.randomUUID();
         List<BulletHitS2CPacket> hits = List.of(
-                new BulletHitS2CPacket(1, 10.0, 64.0, -5.0, HitType.ENTITY, 42, null),
-                new BulletHitS2CPacket(2, 10.5, 64.0, -4.5, HitType.BLOCK, BulletHitS2CPacket.NO_ENTITY, null));
+                new BulletHitS2CPacket(1, 10.0, 64.0, -5.0, HitType.ENTITY, 42, null, false),
+                new BulletHitS2CPacket(2, 10.5, 64.0, -4.5, HitType.BLOCK, BulletHitS2CPacket.NO_ENTITY, null, false));
 
         Map<UUID, List<BulletHitS2CPacket>> grouped = BulletHitBroadcastService.groupByNearbyPlayer(
                 64.0, hits, List.of(new PlayerPos(playerId, Level.OVERWORLD, 10.0, 64.0, -5.0)));
@@ -66,8 +66,8 @@ class BroadcastBatchingTest {
     void sameTickHitsProduceOneBatchPacketPerPlayerAfterCodecRoundTrip() {
         UUID playerId = UUID.randomUUID();
         List<BulletHitS2CPacket> hits = List.of(
-                new BulletHitS2CPacket(1, 10.0, 64.0, -5.0, HitType.PIERCE, 7, null),
-                new BulletHitS2CPacket(2, 12.0, 64.0, -6.0, HitType.ENTITY, 9, null));
+                new BulletHitS2CPacket(1, 10.0, 64.0, -5.0, HitType.PIERCE, 7, null, false),
+                new BulletHitS2CPacket(2, 12.0, 64.0, -6.0, HitType.ENTITY, 9, null, true));
         BulletHitBatchS2CPacket batch = new BulletHitBatchS2CPacket(hits);
 
         RegistryFriendlyByteBuf buf = buffer();
@@ -85,7 +85,7 @@ class BroadcastBatchingTest {
         UUID near = UUID.randomUUID();
         UUID far = UUID.randomUUID();
         List<BulletHitS2CPacket> hits = List.of(
-                new BulletHitS2CPacket(1, 0.0, 0.0, 0.0, HitType.BLOCK, BulletHitS2CPacket.NO_ENTITY, null));
+                new BulletHitS2CPacket(1, 0.0, 0.0, 0.0, HitType.BLOCK, BulletHitS2CPacket.NO_ENTITY, null, false));
 
         Map<UUID, List<BulletHitS2CPacket>> grouped = BulletHitBroadcastService.groupByNearbyPlayer(
                 64.0, hits, List.of(new PlayerPos(near, Level.OVERWORLD, 0.0, 0.0, 0.0),
@@ -101,7 +101,7 @@ class BroadcastBatchingTest {
         UUID overworldNear = UUID.randomUUID();
         UUID netherNear = UUID.randomUUID();
         List<BulletHitS2CPacket> hits = List.of(
-                new BulletHitS2CPacket(1, 0.0, 0.0, 0.0, HitType.BLOCK, BulletHitS2CPacket.NO_ENTITY, null));
+                new BulletHitS2CPacket(1, 0.0, 0.0, 0.0, HitType.BLOCK, BulletHitS2CPacket.NO_ENTITY, null, false));
 
         // Real flush seam: dimension filter + proximity grouping. The nether
         // player sits at the hit point (would be "near") but must be excluded

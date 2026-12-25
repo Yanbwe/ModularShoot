@@ -1,5 +1,6 @@
 package org.yanbwe.modularshoot.client.tooltip;
 
+import net.minecraft.core.Holder;
 import com.mojang.authlib.GameProfile;
 import com.mojang.serialization.Lifecycle;
 import java.lang.reflect.Field;
@@ -12,11 +13,9 @@ import java.util.OptionalLong;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
-import net.minecraft.core.Holder;
 import net.minecraft.core.MappedRegistry;
 import net.minecraft.core.Registry;
 import net.minecraft.core.RegistryAccess;
-import net.minecraft.core.component.DataComponentType;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
@@ -60,9 +59,9 @@ import net.neoforged.neoforge.common.BooleanAttribute;
 import net.neoforged.neoforge.common.PercentageAttribute;
 import net.neoforged.neoforge.fluids.FluidType;
 import net.neoforged.neoforge.registries.BaseMappedRegistry;
-import net.neoforged.neoforge.registries.DeferredHolder;
 import net.neoforged.neoforge.registries.NeoForgeRegistries;
 import org.jetbrains.annotations.Nullable;
+import org.yanbwe.modularshoot.support.TestRegistryAccess;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -91,25 +90,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * {@link PlayerStateData} 实例 → 版本 bump），第二次调用必须得到不同（更新）的
  * 状态栏。</p>
  *
- * <p>为在无头 JUnit 中构造真实 {@link Player} 与 attachment，复用
- * {@code PluginInstallServiceTest} 的 probe-verified 启动桥（FML shim +
- * bootstrap + unfreeze + 注册 fluid_type / neoforge attributes + DeferredHolder
- * 反射绑定），并额外把 {@code PLAYER_STATE} attachment 注册进
- * {@code NeoForgeRegistries.ATTACHMENT_TYPES}（NeoForge 的
- * {@code AttachmentHolder.validateAttachmentType} 在 dev 模式下要求已注册）。</p>
+ * <p>无头环境由 {@link TestRegistryAccess} 统一初始化：按真实资源位置注册数据组件、
+ * NeoForge 运行时注册表与 {@code PLAYER_STATE} attachment，绑定失败直接抛出带初始化步骤的异常。</p>
  */
 class StateTooltipBuildTest {
 
     static {
-        net.neoforged.fml.loading.LoadingModList.of(
-                List.of(), List.of(), List.of(), List.of(), Map.of());
-        net.minecraft.SharedConstants.setVersion(net.minecraft.DetectedVersion.BUILT_IN);
-        net.minecraft.server.Bootstrap.bootStrap();
-        net.neoforged.neoforge.registries.GameData.unfreezeData();
-        registerFluidTypeRegistry();
-        registerNeoForgeAttributes();
-        bindComponentHolders();
-        bindAndRegisterPlayerStateAttachment();
+        TestRegistryAccess.create();
+        TestRegistryAccess.ensureComponentsRegistered();
+        TestRegistryAccess.ensurePlayerStateAttachment();
     }
 
     private static ResourceLocation stateId() {
@@ -251,110 +240,6 @@ class StateTooltipBuildTest {
         stack.set(ModularShootDataComponents.GUN_DATA.get(),
                 GunData.create(ResourceLocation.parse("modularshoot:test_gun"), UUID.randomUUID()));
         return stack;
-    }
-
-    // ------------------------------------------------------------------
-    // NeoForge environment bridge (mirrors PluginInstallServiceTest)
-    // ------------------------------------------------------------------
-
-    private static boolean neoforgeAttributesRegistered = false;
-
-    private static void registerNeoForgeAttributes() {
-        if (neoforgeAttributesRegistered) {
-            return;
-        }
-        Registry<Attribute> attributes = BuiltInRegistries.ATTRIBUTE;
-        // 若同 JVM 内其它测试已注册过这些 neoforge attribute，跳过避免重复注册冲突。
-        if (attributes.getOptional(ResourceLocation.fromNamespaceAndPath("neoforge", "swim_speed")).isPresent()) {
-            neoforgeAttributesRegistered = true;
-            return;
-        }
-        Registry.register(attributes,
-                ResourceLocation.fromNamespaceAndPath("neoforge", "swim_speed"),
-                new PercentageAttribute("neoforge.swim_speed", 1.0D, 0.0D, 1024.0D));
-        Registry.register(attributes,
-                ResourceLocation.fromNamespaceAndPath("neoforge", "nametag_distance"),
-                new RangedAttribute("neoforge.name_tag_distance", 64.0D, 0.0D, 64.0D));
-        Registry.register(attributes,
-                ResourceLocation.fromNamespaceAndPath("neoforge", "creative_flight"),
-                new BooleanAttribute("neoforge.creative_flight", false));
-        neoforgeAttributesRegistered = true;
-    }
-
-    private static boolean fluidTypeRegistryRegistered = false;
-
-    private static void registerFluidTypeRegistry() {
-        if (fluidTypeRegistryRegistered) {
-            return;
-        }
-        // 若同一 JVM 内其它测试（如 PluginInstallServiceTest）已注册过
-        // neoforge:fluid_type，跳过，避免 "Duplicate key" 冲突。
-        @SuppressWarnings({ "unchecked", "rawtypes" })
-        ResourceKey<Registry<?>> fluidTypesKey =
-                (ResourceKey) NeoForgeRegistries.Keys.FLUID_TYPES;
-        @SuppressWarnings({ "unchecked", "rawtypes" })
-        Registry<Registry<?>> registryOfRegistries = (Registry) BuiltInRegistries.REGISTRY;
-        if (registryOfRegistries.getOptional(fluidTypesKey).isPresent()) {
-            fluidTypeRegistryRegistered = true;
-            return;
-        }
-        try {
-            java.lang.reflect.Method unfreeze =
-                    BaseMappedRegistry.class.getDeclaredMethod("unfreeze");
-            unfreeze.setAccessible(true);
-            unfreeze.invoke(BuiltInRegistries.REGISTRY);
-        } catch (ReflectiveOperationException e) {
-            throw new RuntimeException(e);
-        }
-        MappedRegistry<FluidType> fluidTypes = new MappedRegistry<>(
-                NeoForgeRegistries.Keys.FLUID_TYPES, Lifecycle.stable());
-        Registry.register(fluidTypes, ResourceLocation.withDefaultNamespace("empty"),
-                new FluidType(FluidType.Properties.create().descriptionId("block.minecraft.air")));
-        Registry.register(registryOfRegistries, fluidTypesKey, fluidTypes);
-        fluidTypeRegistryRegistered = true;
-    }
-
-    private static boolean componentHoldersBound = false;
-
-    private static void bindComponentHolders() {
-        if (componentHoldersBound) {
-            return;
-        }
-        try {
-            Field holderField = DeferredHolder.class.getDeclaredField("holder");
-            holderField.setAccessible(true);
-            DataComponentType<GunData> gunType = new DataComponentType.Builder<GunData>()
-                    .persistent(GunData.CODEC).build();
-            holderField.set(ModularShootDataComponents.GUN_DATA, Holder.direct(gunType));
-            componentHoldersBound = true;
-        } catch (Exception e) {
-            throw new RuntimeException(e);
-        }
-    }
-
-    private static boolean playerStateAttachmentBound = false;
-
-    private static void bindAndRegisterPlayerStateAttachment() {
-        if (playerStateAttachmentBound) {
-            return;
-        }
-        // 构建并注册 attachment type：NeoForge 的 validateAttachmentType 在 dev
-        // 模式要求 AttachmentType 已注册进 ATTACHMENT_TYPES registry。
-        AttachmentType<PlayerStateData> type = AttachmentType.<PlayerStateData>builder(
-                        () -> new PlayerStateData())
-                .serialize(PlayerStateData.CODEC)
-                .copyOnDeath()
-                .build();
-        ResourceLocation key = ResourceLocation.fromNamespaceAndPath("modularshoot", "player_state");
-        Registry.register(NeoForgeRegistries.ATTACHMENT_TYPES, key, type);
-        try {
-            Field holderField = DeferredHolder.class.getDeclaredField("holder");
-            holderField.setAccessible(true);
-            holderField.set(ModularShootAttachmentTypes.PLAYER_STATE, Holder.direct(type));
-            playerStateAttachmentBound = true;
-        } catch (Exception e) {
-            throw new RuntimeException(e);
-        }
     }
 
     private static Registry<DamageType> damageTypes() {

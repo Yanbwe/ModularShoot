@@ -5,8 +5,7 @@ import org.yanbwe.modularshoot.bullet.BulletRecord;
 
 /**
  * Server-side contributor of third-party extension bytes carried by the
- * bullet sync packets (审查 E4 — {@code DeltaBulletEntry}/full entries gain
- * an opaque extension channel).
+ * bullet sync packets.
  *
  * <p>The framework sync wire format carries only position/direction/style;
  * mods that attach their own per-bullet runtime fields (rotation speed,
@@ -24,10 +23,10 @@ import org.yanbwe.modularshoot.bullet.BulletRecord;
  *       data for the provider; nothing is then written for it.</li>
  *   <li>Exceptions are caught, logged and skipped — a faulty provider must
  *       not break bullet sync.</li>
- *   <li>The provider's registration index is its wire identity; client-side
- *       consumers split the payload by index, so both sides must register
- *       providers in the same relative order (same mod list — the usual
- *       Neo-to-Neo guarantee).</li>
+ *   <li>The provider is registered with a stable {@link net.minecraft.resources.ResourceLocation} id
+ *       ({@link BulletSyncExtraRegistry#register});
+ *       that id is its wire identity. Clients without a provider for an id skip
+ *       its bytes, so registration order is irrelevant.</li>
  * </ul>
  */
 @FunctionalInterface

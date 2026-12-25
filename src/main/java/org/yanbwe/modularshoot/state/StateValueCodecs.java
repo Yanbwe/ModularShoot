@@ -15,7 +15,6 @@ import net.minecraft.nbt.Tag;
 import net.minecraft.resources.ResourceLocation;
 import org.jetbrains.annotations.Nullable;
 import org.yanbwe.modularshoot.ModularShoot;
-import org.yanbwe.modularshoot.registry.ModularShootRegistries;
 
 /**
  * Codec dispatch utilities for the seven supported state value types.
@@ -32,9 +31,8 @@ import org.yanbwe.modularshoot.registry.ModularShootRegistries;
  *   <li>{@code "value"} — the encoded value tag, omitted when the value is a
  *       {@code null} UUID (the UUID zero value).</li>
  * </ul>
- * </p>
  *
- * <p><b>Role of the {@code "type"} field (S31).</b> The {@code "type"} field
+ * <p><b>Role of the {@code "type"} field.</b> The {@code "type"} field
  * is <em>write-only</em> during normal operation: {@link #encodeStateMap}
  * always writes it, but {@link #decodeStateMap} resolves the value type from
  * the {@code modularshoot:states} registry instead of reading it back. The
@@ -49,8 +47,7 @@ import org.yanbwe.modularshoot.registry.ModularShootRegistries;
  * <p>Decoding preserves state ids that are not registered in the
  * {@code modularshoot:states} registry by carrying their raw entry
  * {@link CompoundTag} forward, so a full
- * {@code stateMap()}&harr;{@code withStateMap()} round-trip is lossless
- * (设计文档 §状态存储系统).</p>
+ * {@code stateMap()}&harr;{@code withStateMap()} round-trip is lossless.</p>
  *
  * @see StateValueType#codec()
  * @see StateValueType#zeroValue()
@@ -63,7 +60,7 @@ public final class StateValueCodecs {
      * resolves the type from the {@code modularshoot:states} registry rather
      * than reading this key. It is retained as an encoding fallback / diagnostic
      * aid for out-of-band NBT inspection and for lossless round-tripping of
-     * unregistered entries (S31).</p>
+     * unregistered entries.</p>
      */
     private static final String TYPE_KEY = "type";
 
@@ -124,8 +121,7 @@ public final class StateValueCodecs {
 
     /**
      * Encodes a single state value directly into a per-entry
-     * {@link CompoundTag}, bypassing the DataFixerUpper codec stack (审查任务
-     * 3.2 — 快速 NBT 分支).
+     * {@link CompoundTag}, bypassing the DataFixerUpper codec stack.
      *
      * <p>For the common {@link StateValueType}s this uses the strong-typed
      * {@link CompoundTag} {@code putInt}/{@code putLong}/{@code putDouble}/
@@ -176,8 +172,7 @@ public final class StateValueCodecs {
 
     /**
      * Decodes a single state value directly from a per-entry
-     * {@link CompoundTag}, bypassing the DataFixerUpper codec stack (审查任务
-     * 3.2 — 快速 NBT 分支).
+     * {@link CompoundTag}, bypassing the DataFixerUpper codec stack.
      *
      * <p>For the common {@link StateValueType}s this uses the strong-typed
      * {@link CompoundTag} {@code getInt}/{@code getLong}/{@code getDouble}/
@@ -187,7 +182,7 @@ public final class StateValueCodecs {
      * {@code "value"} field is absent the type's zero value is returned
      * (used for {@code null} UUID).</p>
      *
-     * <p><strong>Degradation contract (审查 R4):</strong> when the
+     * <p><strong>Degradation contract:</strong> when the
      * {@code "value"} field is present but its NBT tag type does not match
      * the declared type (a datapack author changed {@code value_type} on an
      * existing id, or the NBT is corrupted), this method degrades to the
@@ -303,7 +298,7 @@ public final class StateValueCodecs {
      * Checks whether a runtime value's type matches the declared type.
      *
      * <p>For {@link StateValueType#UUID}, {@code null} is considered a match
-     * because the UUID zero value is {@code null} (设计文档 §状态存储系统).</p>
+     * because the UUID zero value is {@code null}.</p>
      *
      * @param type  the declared value type
      * @param value the runtime value to check
@@ -337,15 +332,14 @@ public final class StateValueCodecs {
      *
      * <p>The {@code "type"} field is written here for diagnostic / fallback
      * purposes but is <em>not</em> read back by {@link #decodeStateMap},
-     * which resolves the type from the registry instead (S31). It is still
+     * which resolves the type from the registry instead. It is still
      * valuable for out-of-band NBT inspection and for lossless round-tripping
      * of unregistered entries.</p>
      *
      * <p>Entries whose value is already a {@link CompoundTag} (carried
      * forward from a prior {@link #decodeStateMap} of an unregistered state
      * id) are passed through unchanged so the
-     * {@code stateMap()}&harr;{@code withStateMap()} round-trip is lossless
-     * (W26 fix).</p>
+     * {@code stateMap()}&harr;{@code withStateMap()} round-trip is lossless.</p>
      *
      * @param stateMap       the state id to value mapping
      * @param registryAccess the runtime registry view
@@ -360,13 +354,13 @@ public final class StateValueCodecs {
             if (value instanceof CompoundTag rawEntry) {
                 // Unregistered entry preserved from a prior decode: pass the
                 // raw entry tag through unchanged so a stateMap()↔withStateMap()
-                // round-trip is lossless (W26 fix). A defensive copy keeps the
+                // round-trip is lossless. A defensive copy keeps the
                 // result independent of the input map's value.
                 result.put(stateId.toString(), rawEntry.copy());
                 continue;
             }
             final StateValueType type = resolveTypeForEncode(registryAccess, stateId, value);
-            // Fast branch unification (审查 O4): the whole-table encoder now
+            // Fast branch unification: the whole-table encoder now
             // shares encodeEntryFast with the single-key write path; the
             // produced {type, value} entry is byte-identical to the codec
             // path for well-typed values.
@@ -388,7 +382,7 @@ public final class StateValueCodecs {
      * <em>not</em> read here: the value type is resolved from the
      * {@code modularshoot:states} registry, which is the authoritative
      * source. The {@code "type"} field serves only as an encoding fallback /
-     * diagnostic aid (S31). For unregistered entries the raw entry tag
+     * diagnostic aid. For unregistered entries the raw entry tag
      * (including the {@code "type"} field) is carried forward unchanged, so
      * the field is preserved across round-trips even though it is not
      * consulted for decoding.</p>
@@ -398,8 +392,7 @@ public final class StateValueCodecs {
      * {@link CompoundTag} (the {@code {type, value}} compound) rather than
      * being skipped, so a full {@code stateMap()}&harr;{@code withStateMap()}
      * round-trip retains them. {@link #encodeStateMap} detects raw
-     * {@link CompoundTag} values and passes them through unchanged (W26
-     * fix).</p>
+     * {@link CompoundTag} values and passes them through unchanged.</p>
      *
      * <p>Keys that are not even valid {@link ResourceLocation} strings
      * (corrupted/edited NBT keys) are <em>skipped</em> with a WARN: they can
@@ -431,12 +424,12 @@ public final class StateValueCodecs {
             final Optional<StateDefinition> definition = lookupState(registryAccess, stateId);
             if (definition.isEmpty()) {
                 // Preserve unregistered entries as raw entry tags so a full
-                // stateMap()↔withStateMap() round-trip is lossless (W26 fix).
+                // stateMap()↔withStateMap() round-trip is lossless.
                 result.put(stateId, entryTag);
                 continue;
             }
             final StateValueType type = definition.get().valueType();
-            // Fast branch unification (审查 R4/O4): the whole-table path now
+            // Fast branch unification: the whole-table path now
             // shares the single-key fast decoder, so both read paths have the
             // identical degradation contract (mistyped value → zero + WARN)
             // and the per-entry DataFixerUpper context is no longer built.
@@ -473,8 +466,7 @@ public final class StateValueCodecs {
      */
     private static Optional<StateDefinition> lookupState(
             RegistryAccess registryAccess, ResourceLocation stateId) {
-        return registryAccess.registry(ModularShootRegistries.STATES_KEY)
-                .flatMap(registry -> registry.getOptional(stateId));
+        return StateRegistry.getState(registryAccess, stateId);
     }
 
     private static RuntimeException encodeException(StateValueType type, String message) {

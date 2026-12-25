@@ -16,7 +16,7 @@ import net.minecraft.resources.ResourceLocation;
  * fire-rate via tick counting, and derives the bullet direction from
  * {@code getLookAngle()} so the client can never tamper with spread or aim.</p>
  *
- * <p><b>Design rationale (see design doc §网络包设计):</b></p>
+ * <p><b>Design rationale:</b></p>
  * <ul>
  *   <li>The packet carries only {@code modifierVersion} — no timestamp, no
  *       sequence number, no direction. Fire-rate control is driven entirely by

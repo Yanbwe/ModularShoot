@@ -18,6 +18,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.ItemAttributeModifiers;
+import org.yanbwe.modularshoot.support.TestRegistryAccess;
 import org.junit.jupiter.api.Test;
 import org.yanbwe.modularshoot.component.GunData;
 import org.yanbwe.modularshoot.component.ModularShootDataComponents;
@@ -72,26 +73,8 @@ class AttributeModifierServiceIdTest {
     private static final ResourceLocation TYPE = ResourceLocation.parse("modularshoot:type");
 
     static {
-        // FML shim + game-version shim, then full vanilla registry bootstrap
-        // (identical to the other datapack/attribute tests' probe-verified order).
-        net.neoforged.fml.loading.LoadingModList.of(
-                List.of(), List.of(), List.of(), List.of(), Map.of());
-        net.minecraft.SharedConstants.setVersion(net.minecraft.DetectedVersion.BUILT_IN);
-        net.minecraft.server.Bootstrap.bootStrap();
-        bindGunDataHolder();
-    }
-
-    /** Binds the {@code GUN_DATA} DeferredHolder to a direct holder for headless stack reads. */
-    private static void bindGunDataHolder() {
-        try {
-            Field holderField = net.neoforged.neoforge.registries.DeferredHolder.class.getDeclaredField("holder");
-            holderField.setAccessible(true);
-            DataComponentType<GunData> gunType = new DataComponentType.Builder<GunData>()
-                    .persistent(GunData.CODEC).build();
-            holderField.set(ModularShootDataComponents.GUN_DATA, Holder.direct(gunType));
-        } catch (Exception e) {
-            throw new IllegalStateException("GUN_DATA DeferredHolder bind failed", e);
-        }
+        TestRegistryAccess.create();
+        TestRegistryAccess.ensureComponentsRegistered();
     }
 
     // ──────────────── 1. Colliding ids under the old encoding stay distinct ────────────────
@@ -212,7 +195,7 @@ class AttributeModifierServiceIdTest {
                 0,
                 ResourceLocation.parse("modularshoot:textures/plugin/icon.png"),
                 TextureScaleMode.AUTO,
-                List.of(new PluginModifier(ATTACK_DAMAGE.toString(),
+                List.of(new PluginModifier(ATTACK_DAMAGE,
                         PluginModifier.Operation.ADD, value)),
                 Map.of(),
                 Optional.empty(),

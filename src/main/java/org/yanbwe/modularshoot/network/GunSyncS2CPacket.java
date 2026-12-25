@@ -11,8 +11,7 @@ import net.minecraft.resources.ResourceLocation;
 import org.yanbwe.modularshoot.ModularShoot;
 
 /**
- * Server-to-client gun data sync packet (设计文档 §GunSyncS2CPacket, lines
- * 2038-2059; 阶段 2 / 任务 2.3 §GunSync 状态 diff).
+ * Server-to-client gun data sync packet.
  *
  * <p>Sent by the server to push the authoritative {@link
  * org.yanbwe.modularshoot.component.GunData GunData} of the player's main-hand
@@ -28,7 +27,7 @@ import org.yanbwe.modularshoot.ModularShoot;
  *   <li>Per-gun state is modified by hooks (flushed next tick).</li>
  * </ol>
  *
- * <p><b>Two modes (阶段 2 / 任务 2.3).</b> Scenarios 1-3 are <em>structural</em>
+ * <p><b>Two modes.</b> Scenarios 1-3 are <em>structural</em>
  * changes (plugin list / modifier version may change) and are sent as a full
  * snapshot via {@link #full}: the packet carries the complete plugin list, the
  * {@code modifierVersion} and the <em>entire</em> state map, and the client
@@ -53,7 +52,7 @@ import org.yanbwe.modularshoot.ModularShoot;
  *
  * @param gunInstanceUuid the {@code gunInstanceUuid} of the synced gun — one
  *                        half of the ownership marker the client uses to
- *                        reject stale snapshots (描边污染修复). Note that
+ *                        reject stale snapshots. Note that
  *                        copied gun stacks share the same uuid, so the uuid
  *                        alone cannot tell two stacks apart; the slot can
  * @param hotbarSlot      the hotbar slot (0..8) the snapshot was read from

@@ -45,7 +45,7 @@ import net.neoforged.bus.api.ICancellableEvent;
  * event, allowing a higher-priority listener to claim the right-click action
  * exclusively. The event is notification-only: canceling it does
  * <strong>not</strong> cancel the underlying NeoForge interaction
- * (通知性质：取消不联动底层交互；与设计文档系统六 W16 一致). Listeners that
+ * (通知性质：取消不联动底层交互；与). Listeners that
  * need side-specific behavior should branch on {@code isClientSide()}.</p>
  *
  * <p>The framework does not provide any aim-down-sights (ADS) API or default

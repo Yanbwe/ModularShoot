@@ -14,6 +14,7 @@ import net.minecraft.core.component.DataComponentType;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import org.yanbwe.modularshoot.support.TestRegistryAccess;
 import org.junit.jupiter.api.Test;
 import org.yanbwe.modularshoot.component.GunData;
 import org.yanbwe.modularshoot.component.ModularShootDataComponents;
@@ -34,23 +35,8 @@ class TooltipBuilderPlayerSideCacheTest {
     private static final ResourceLocation ATTACK_DAMAGE = ResourceLocation.parse("minecraft:generic.attack_damage");
 
     static {
-        net.neoforged.fml.loading.LoadingModList.of(
-                List.of(), List.of(), List.of(), List.of(), Map.of());
-        net.minecraft.SharedConstants.setVersion(net.minecraft.DetectedVersion.BUILT_IN);
-        net.minecraft.server.Bootstrap.bootStrap();
-        bindGunDataHolder();
-    }
-
-    private static void bindGunDataHolder() {
-        try {
-            Field holderField = net.neoforged.neoforge.registries.DeferredHolder.class.getDeclaredField("holder");
-            holderField.setAccessible(true);
-            DataComponentType<GunData> gunType = new DataComponentType.Builder<GunData>()
-                    .persistent(GunData.CODEC).build();
-            holderField.set(ModularShootDataComponents.GUN_DATA, Holder.direct(gunType));
-        } catch (Exception e) {
-            throw new IllegalStateException("GUN_DATA DeferredHolder bind failed", e);
-        }
+        TestRegistryAccess.create();
+        TestRegistryAccess.ensureComponentsRegistered();
     }
 
     @Test

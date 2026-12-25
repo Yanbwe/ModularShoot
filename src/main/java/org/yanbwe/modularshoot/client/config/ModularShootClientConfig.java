@@ -8,14 +8,14 @@ import net.neoforged.neoforge.common.ModConfigSpec;
  * screen ({@code Options → Mods → ModularShoot}, via the
  * {@code IConfigScreenFactory} registered in {@code ModularShootClient}).
  *
- * <p>Currently holds the near-camera bullet translucency settings
- * (系统七 §近相机距离透明度): the fade is applied to every bullet whose
+ * <p>Currently holds the near-camera bullet translucency settings: the fade is
+ * applied to every bullet whose
  * distance to the camera is below the configured fade distance, using a
  * {@code smoothstep} curve from {@code minOpacity} at distance 0 to fully
  * opaque at {@code fadeDistance}.</p>
  *
  * <p><strong>Client-only class.</strong> Registered with
- * {@link net.neoforged.neoforge.common.ModConfig.Type#CLIENT} in the
+ * {@link net.neoforged.fml.config.ModConfig.Type#CLIENT} in the
  * {@code @Mod(dist = Dist.CLIENT)} constructor; never loaded on dedicated
  * servers.</p>
  *

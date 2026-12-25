@@ -6,7 +6,7 @@ import net.minecraft.world.phys.Vec3;
 /**
  * Pure utility for applying elliptical spread to a look direction.
  *
- * <p>Implements the spread-sampling algorithm from 设计文档 §步骤六（精准度计算）.
+ * <p>Implements elliptical spread sampling.
  * The spread footprint is guaranteed to be an ellipse (a perfect circle when
  * {@code accuracyYaw == accuracyPitch}) rather than a rectangle: a radius
  * coefficient {@code r = sqrt(random)} is sampled so bullets cluster toward

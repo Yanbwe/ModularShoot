@@ -4,10 +4,9 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
-import java.util.function.Function;
 import net.minecraft.ChatFormatting;
-import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.core.Holder;
 import net.minecraft.core.Registry;
 import net.minecraft.core.RegistryAccess;
@@ -18,14 +17,14 @@ import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.ai.attributes.Attribute;
-import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.ItemAttributeModifiers;
 import org.jetbrains.annotations.Nullable;
-import org.yanbwe.modularshoot.ModularShootAPI;
-import org.yanbwe.modularshoot.attribute.PlayerAttributeSourceRegistry;
-import org.yanbwe.modularshoot.attribute.PlayerAttributeValueReader;
+import org.yanbwe.modularshoot.api.GunView;
+import org.yanbwe.modularshoot.api.ModularShootAPI;
+import org.yanbwe.modularshoot.attribute.AttributeResolver;
+import org.yanbwe.modularshoot.attribute.AttributeValueCalculator;
 import org.yanbwe.modularshoot.degradation.AttributeBindsDegradationHandler;
 import org.yanbwe.modularshoot.registry.ModularShootRegistries;
 import org.yanbwe.modularshoot.registry.attribute.AttributeMeta;
@@ -33,88 +32,83 @@ import org.yanbwe.modularshoot.registry.gun.AttributeMount;
 import org.yanbwe.modularshoot.registry.gun.GunDefinition;
 
 /**
- * Builds the attribute-bar section of a gun's tooltip (设计文档 §系统九,
- * lines 1419-1425, 1473-1484, 1537-1556).
+ * Builds the attribute-bar section of a gun's tooltip.
  *
- * <p>Iterates the {@code modularshoot:attribute_meta} registry, reads each
- * attribute's current value from the gun's {@code ATTRIBUTE_MODIFIERS}
- * component for item-side guns, or from the resolved player-attribute
- * holder for player-side guns, filters by visibility rules, sorts by
- * {@code priority} descending then by id ascending, and renders each as a
- * coloured {@link Component} line.</p>
+ * <p>Every registered {@code attribute_meta} entry whose {@code binds} target
+ * is still registered is considered, sorted by {@code priority} descending
+ * then by logical id ascending, and rendered as
+ * {@code "  <name>: <value> [unit]"}.</p>
  *
- * <p><b>Player-side branch:</b> when the gun declares
- * {@code AttributeMount.PLAYER}, the tooltip reads final values from the
- * attribute holder resolved via
- * {@link PlayerAttributeSourceRegistry}. If no provider can resolve a
- * holder, it falls back to the gun definition's declared base values
- * ({@code stats} first, then {@code AttributeMeta.defaultValue()}) and
- * appends an "以持有者为准" note to the attribute bar.</p>
+ * <h2>One display path for both attribute mounts</h2>
+ * <ul>
+ *   <li><b>Player context present</b> — the value of every displayed attribute
+ *       is {@link AttributeResolver#readFinalValue readFinalValue(player, logicalId, access)},
+ *       the exact value the shooting pipeline reads. Equipment, potions and
+ *       accessories on the holder are therefore reflected immediately. The bar
+ *       ends with the "values based on holder" note. ITEM- and PLAYER-mounted
+ *       guns share this path.</li>
+ *   <li><b>No player context</b> (inventory previews, creative tabs, command
+ *       previews without a player) — the value is a base value computed by
+ *       {@link AttributeValueCalculator}. ITEM-mounted guns evaluate the
+ *       stack's {@code ATTRIBUTE_MODIFIERS} component with vanilla stacking
+ *       order on top of the bound attribute's default value; PLAYER-mounted
+ *       guns use the definition's declared {@code stats} (falling back to
+ *       {@code AttributeMeta.defaultValue()}). The bar ends with the
+ *       "base values" note.</li>
+ * </ul>
  *
  * <h2>Display layers</h2>
  * <ul>
- *   <li><b>Default (no modifier key)</b> — shows only attributes whose value
- *       differs from the default, plus any attribute with
- *       {@code force_show = true} (设计文档 line 1482).</li>
- *   <li><b>Ctrl held</b> — shows every registered attribute without
- *       filtering (设计文档 line 1546).</li>
+ *   <li><b>Default</b> — only attributes whose value differs from the
+ *       metadata default, plus any attribute with {@code force_show = true}:
+ *       the gun's core numbers.</li>
+ *   <li><b>Shift or Ctrl held</b> — every registered attribute is listed.</li>
  * </ul>
- *
- * <h2>Value computation</h2>
- * <p>Framework attributes have a vanilla base of {@code 0}; the final value
- * is computed by simulating {@code AttributeInstance.getValue()} on the
- * modifiers stored in the {@code ATTRIBUTE_MODIFIERS} component:
- * <ol>
- *   <li>{@code sum_add = Σ ADD_VALUE amounts}</li>
- *   <li>{@code mul_base = Σ ADD_MULTIPLIED_BASE amounts}</li>
- *   <li>{@code mul_total = Σ ADD_MULTIPLIED_TOTAL amounts}</li>
- *   <li>{@code final = sum_add × (1 + mul_base) × (1 + mul_total)}</li>
- * </ol>
- * </p>
  *
  * <h2>Degradation</h2>
  * <p>Attributes whose {@code binds} target is unregistered in the vanilla
  * {@code ATTRIBUTE} registry are silently skipped via
- * {@link AttributeBindsDegradationHandler#isAttributeRegistered} (设计文档
- * §属性元数据 binds 失效降级).</p>
+ * {@link AttributeBindsDegradationHandler#isAttributeRegistered}.</p>
  *
  * @see TooltipBuilder
- * @see AttributeBindsDegradationHandler
+ * @see AttributeValueCalculator
  */
 public final class AttributeTooltipBuilder {
     private AttributeTooltipBuilder() {
     }
 
     /**
-     * Builds the attribute-bar tooltip lines for a gun stack.
+     * Builds the attribute-bar lines for the modifier keys currently held.
      *
-     * <p>Algorithm:
-     * <ol>
-     *   <li>Read the {@code ATTRIBUTE_MODIFIERS} component and compute the
-     *       final value for every attribute.</li>
-     *   <li>Iterate the {@code attribute_meta} registry; skip entries whose
-     *       {@code binds} target is unregistered (degradation).</li>
-     *   <li>Filter: default layer hides attributes whose value equals the
-     *       default unless {@code force_show}; Ctrl shows all.</li>
-     *   <li>Sort by {@code priority} descending, then by attribute id
-     *       ascending.</li>
-     *   <li>Render a grey {@code "属性:"} header followed by one line per
-     *       attribute.</li>
-     * </ol>
-     * </p>
-     *
-     * @param gunStack       the gun item stack to read modifiers from
-     * @param viewingPlayer  the player viewing the tooltip (player-side
-     *                       branch); may be {@code null}
+     * @param gunStack       the gun item stack
+     * @param viewingPlayer  the viewing player; {@code null} selects the base-value layer
      * @param registryAccess the runtime registry view
-     * @return an ordered list of attribute-bar components (including the
-     *         {@code "属性:"} header); empty when no attribute is
-     *         displayable or the registry is absent
+     * @return the attribute-bar lines (header, rows, value note); empty when
+     *         nothing is displayable
      */
     public static List<Component> buildAttributeBar(
             ItemStack gunStack,
             @Nullable Player viewingPlayer,
             RegistryAccess registryAccess) {
+        return buildAttributeBar(gunStack, viewingPlayer, registryAccess, TooltipView.current());
+    }
+
+    /**
+     * Builds the attribute-bar lines for an explicit tooltip layer.
+     *
+     * @param gunStack       the gun item stack
+     * @param viewingPlayer  the viewing player; {@code null} selects the base-value layer
+     * @param registryAccess the runtime registry view
+     * @param view           the modifier-key snapshot deciding the layer
+     * @return the attribute-bar lines (header, rows, value note); empty when
+     *         nothing is displayable
+     */
+    public static List<Component> buildAttributeBar(
+            ItemStack gunStack,
+            @Nullable Player viewingPlayer,
+            RegistryAccess registryAccess,
+            TooltipView view) {
+        Objects.requireNonNull(view, "view");
         Optional<Registry<AttributeMeta>> registryOpt =
                 registryAccess.registry(ModularShootRegistries.ATTRIBUTE_META_KEY);
         if (registryOpt.isEmpty()) {
@@ -124,24 +118,47 @@ public final class AttributeTooltipBuilder {
 
         AttributeBarValues computed =
                 computeAttributeBarValues(gunStack, viewingPlayer, registryAccess);
-        boolean ctrl = Screen.hasControlDown();
-        List<AttributeEntry> entries = collectEntries(registry, computed.values(), ctrl);
+        List<AttributeEntry> entries =
+                collectEntries(registry, computed.values(), view.showsAllAttributes());
         if (entries.isEmpty()) {
             return List.of();
         }
         entries.sort(AttributeTooltipBuilder::compareEntries);
 
-        List<Component> lines = new ArrayList<>(entries.size() + 1);
+        List<Component> lines = new ArrayList<>(entries.size() + 2);
         lines.add(Component.translatable("modularshoot.tooltip.attribute_header")
                 .withStyle(ChatFormatting.GRAY));
         for (AttributeEntry entry : entries) {
             lines.add(buildLine(entry));
         }
-        if (computed.playerSideWithoutReader()) {
-            lines.add(Component.translatable("modularshoot.tooltip.attribute_holder_note")
-                    .withStyle(ChatFormatting.GRAY));
-        }
+        lines.add(Component.translatable(computed.playerContext()
+                        ? "modularshoot.tooltip.attribute_holder_note"
+                        : "modularshoot.tooltip.attribute_base_note")
+                .withStyle(ChatFormatting.GRAY));
         return lines;
+    }
+
+    /**
+     * Reports whether the default layer hides at least one attribute of this
+     * gun, i.e. whether expanding (Ctrl or Shift) would reveal more rows.
+     *
+     * @param gunStack       the gun item stack
+     * @param viewingPlayer  the viewing player; may be {@code null}
+     * @param registryAccess the runtime registry view
+     * @return {@code true} when the unfiltered list is longer than the default one
+     */
+    static boolean hasHiddenAttributes(
+            ItemStack gunStack, @Nullable Player viewingPlayer, RegistryAccess registryAccess) {
+        Optional<Registry<AttributeMeta>> registryOpt =
+                registryAccess.registry(ModularShootRegistries.ATTRIBUTE_META_KEY);
+        if (registryOpt.isEmpty()) {
+            return false;
+        }
+        Registry<AttributeMeta> registry = registryOpt.get();
+        AttributeBarValues computed =
+                computeAttributeBarValues(gunStack, viewingPlayer, registryAccess);
+        return collectEntries(registry, computed.values(), false).size()
+                < collectEntries(registry, computed.values(), true).size();
     }
 
     // ------------------------------------------------------------------
@@ -151,21 +168,11 @@ public final class AttributeTooltipBuilder {
     /**
      * Computes the attribute values shown on a gun's tooltip.
      *
-     * <p><b>Item side</b> delegates to {@link #computeAllAttributes}, reading
-     * final values from the stack's {@code ATTRIBUTE_MODIFIERS} component.</p>
-     *
-     * <p><b>Player side</b> resolves a {@link PlayerAttributeValueReader}
-     * through {@link PlayerAttributeSourceRegistry}; when a reader is
-     * available, every registered and non-degraded attribute is read from the
-     * holder. When no reader can be resolved, the values fall back to the gun
-     * definition's base values (declared {@code stats} first, then metadata
-     * {@code defaultValue}).</p>
-     *
      * @param gunStack       the gun item stack
      * @param viewingPlayer  the player viewing the tooltip, or {@code null}
      * @param registryAccess the runtime registry view
-     * @return a map of vanilla attribute id → value; empty when the gun or
-     *         the metadata registry cannot be resolved
+     * @return a map of bound vanilla attribute id → value; empty when the gun
+     *         or the metadata registry cannot be resolved
      */
     static Map<ResourceLocation, Double> computeAttributeValues(
             ItemStack gunStack,
@@ -175,76 +182,52 @@ public final class AttributeTooltipBuilder {
     }
 
     /**
-     * Computes the attribute values shown on a gun's tooltip together with
-     * whether the current query is on a player-side gun that has no resolved
-     * attribute holder, i.e. the bar is showing fallback base values and
-     * should display the "以持有者为准" note.
-     *
-     * <p><b>Item side</b> delegates to {@link #computeAllAttributes}, reading
-     * final values from the stack's {@code ATTRIBUTE_MODIFIERS} component.</p>
-     *
-     * <p><b>Player side</b> resolves a {@link PlayerAttributeValueReader}
-     * through {@link PlayerAttributeSourceRegistry}; when a reader is
-     * available, every registered and non-degraded attribute is read from the
-     * holder. When no reader can be resolved, the values fall back to the gun
-     * definition's base values (declared {@code stats} first, then metadata
-     * {@code defaultValue}) and the returned record reports
-     * {@code playerSideWithoutReader = true}.</p>
+     * Computes the displayed values and which layer they belong to.
      *
      * @param gunStack       the gun item stack
      * @param viewingPlayer  the player viewing the tooltip, or {@code null}
      * @param registryAccess the runtime registry view
-     * @return the computed values plus the player-side-without-reader flag;
-     *         values are empty when the gun or metadata registry cannot be
-     *         resolved
+     * @return the computed values keyed by bound vanilla attribute id, plus
+     *         whether they are the holder's final values ({@code true}) or
+     *         base values ({@code false})
      */
     private static AttributeBarValues computeAttributeBarValues(
             ItemStack gunStack,
             @Nullable Player viewingPlayer,
             RegistryAccess registryAccess) {
-        Optional<GunDefinition> gunDefOpt = ModularShootAPI.resolveGunId(gunStack, registryAccess)
-                .flatMap(gunId -> ModularShootAPI.getGunDefinition(registryAccess, gunId));
-        if (gunDefOpt.isEmpty()) {
-            return new AttributeBarValues(Map.of(), false);
-        }
         Registry<AttributeMeta> registry = registryAccess
                 .registry(ModularShootRegistries.ATTRIBUTE_META_KEY)
                 .orElse(null);
         if (registry == null) {
             return new AttributeBarValues(Map.of(), false);
         }
+        if (viewingPlayer != null) {
+            return new AttributeBarValues(computeHolderFinalValues(viewingPlayer, registry, registryAccess), true);
+        }
+        Optional<GunDefinition> gunDefOpt = ModularShootAPI.resolveGunId(gunStack, registryAccess)
+                .flatMap(gunId -> ModularShootAPI.getGunDefinition(registryAccess, gunId))
+                .map(GunView::definition);
+        if (gunDefOpt.isEmpty()) {
+            return new AttributeBarValues(Map.of(), false);
+        }
         GunDefinition gunDef = gunDefOpt.get();
         if (gunDef.attributeMount() == AttributeMount.ITEM) {
-            return new AttributeBarValues(computeAllAttributes(gunStack), false);
+            return new AttributeBarValues(computeItemSideBaseValues(gunStack, registry), false);
         }
-
-        Optional<PlayerAttributeValueReader> readerOpt =
-                PlayerAttributeSourceRegistry.resolve(gunStack, viewingPlayer);
-        if (readerOpt.isPresent()) {
-            PlayerAttributeValueReader reader = readerOpt.get();
-            return new AttributeBarValues(computePlayerSideValues(gunDef, registry,
-                    logicalId -> reader.read(logicalId, registryAccess)), false);
-        }
-        return new AttributeBarValues(computePlayerSideValues(gunDef, registry,
-                logicalId -> baseValue(gunDef, logicalId, registry.get(logicalId))), true);
+        return new AttributeBarValues(computeDeclaredBaseValues(gunDef, registry), false);
     }
 
     /**
-     * Computes player-side attribute values by iterating the metadata
-     * registry, skipping entries whose {@code binds} target is unregistered,
-     * and keying the result by {@code AttributeMeta.binds()}.
+     * Reads the holder's final value for every registered, non-degraded
+     * logical attribute through {@link AttributeResolver#readFinalValue}.
      *
-     * @param gunDef        the resolved gun definition (kept for value-provider
-     *                      context)
-     * @param registry      the attribute metadata registry
-     * @param valueProvider a function from logical attribute id to the
-     *                      player-side value to display
-     * @return a map of vanilla attribute id → value
+     * @param player         the attribute holder
+     * @param registry       the attribute metadata registry
+     * @param registryAccess the runtime registry view
+     * @return a map of bound vanilla attribute id → final value
      */
-    static Map<ResourceLocation, Double> computePlayerSideValues(
-            GunDefinition gunDef,
-            Registry<AttributeMeta> registry,
-            Function<ResourceLocation, Double> valueProvider) {
+    private static Map<ResourceLocation, Double> computeHolderFinalValues(
+            Player player, Registry<AttributeMeta> registry, RegistryAccess registryAccess) {
         Map<ResourceLocation, Double> result = new HashMap<>();
         for (Map.Entry<ResourceKey<AttributeMeta>, AttributeMeta> regEntry : registry.entrySet()) {
             ResourceLocation logicalId = regEntry.getKey().location();
@@ -252,68 +235,75 @@ public final class AttributeTooltipBuilder {
             if (!AttributeBindsDegradationHandler.isAttributeRegistered(meta.binds())) {
                 continue;
             }
-            result.put(meta.binds(), valueProvider.apply(logicalId));
+            result.put(meta.binds(), AttributeResolver.readFinalValue(player, logicalId, registryAccess));
         }
         return result;
     }
 
     /**
-     * Resolves a player-side base value for a logical attribute: the gun
-     * definition's declared {@code stats} value takes priority, otherwise the
-     * metadata's default value is used.
+     * Computes the item-side base values of an ITEM-mounted gun: the stack's
+     * {@code ATTRIBUTE_MODIFIERS} component evaluated by
+     * {@link AttributeValueCalculator} for every registered, non-degraded
+     * attribute. The base is the bound attribute's vanilla default value, so
+     * the result matches what the holder's attribute instance would compute
+     * from the same modifiers alone.
      *
-     * @param gunDef      the resolved gun definition
-     * @param logicalId   the logical attribute id
-     * @param meta        the attribute metadata
-     * @return the base value
+     * @param gunStack the gun stack carrying the modifiers
+     * @param registry the attribute metadata registry
+     * @return a map of bound vanilla attribute id → base value
      */
-    private static double baseValue(
-            GunDefinition gunDef, ResourceLocation logicalId, AttributeMeta meta) {
-        return gunDef.stats().getOrDefault(logicalId, meta.defaultValue());
-    }
-
-    /**
-     * Computes the final value for every attribute present in the gun's
-     * {@code ATTRIBUTE_MODIFIERS} component.
-     *
-     * <p>Simulates {@code AttributeInstance.getValue()} by grouping
-     * modifiers by attribute id, summing per-operation amounts, and applying
-     * the vanilla stacking formula:
-     * {@code sum_add × (1 + mul_base) × (1 + mul_total)}.</p>
-     *
-     * @param gunStack the gun stack to read modifiers from
-     * @return a map of attribute id → final value; empty when the component
-     *         is absent
-     */
-    private static Map<ResourceLocation, Double> computeAllAttributes(ItemStack gunStack) {
-        ItemAttributeModifiers modifiers = gunStack.get(DataComponents.ATTRIBUTE_MODIFIERS);
-        if (modifiers == null) {
-            return Map.of();
-        }
-
-        // Per-attribute operation sums: [0]=ADD_VALUE, [1]=MUL_BASE, [2]=MUL_TOTAL
-        Map<ResourceLocation, double[]> sums = new HashMap<>();
-        for (ItemAttributeModifiers.Entry entry : modifiers.modifiers()) {
-            Optional<ResourceLocation> attrIdOpt =
-                    entry.attribute().unwrapKey().map(ResourceKey::location);
-            if (attrIdOpt.isEmpty()) {
+    private static Map<ResourceLocation, Double> computeItemSideBaseValues(
+            ItemStack gunStack, Registry<AttributeMeta> registry) {
+        ItemAttributeModifiers itemModifiers = gunStack.get(DataComponents.ATTRIBUTE_MODIFIERS);
+        Map<ResourceLocation, Double> result = new HashMap<>();
+        for (Map.Entry<ResourceKey<AttributeMeta>, AttributeMeta> regEntry : registry.entrySet()) {
+            AttributeMeta meta = regEntry.getValue();
+            if (!AttributeBindsDegradationHandler.isAttributeRegistered(meta.binds())) {
                 continue;
             }
-            double[] vals = sums.computeIfAbsent(attrIdOpt.get(), k -> new double[3]);
-            switch (entry.modifier().operation()) {
-                case ADD_VALUE -> vals[0] += entry.modifier().amount();
-                case ADD_MULTIPLIED_BASE -> vals[1] += entry.modifier().amount();
-                case ADD_MULTIPLIED_TOTAL -> vals[2] += entry.modifier().amount();
+            Holder<Attribute> holder = BuiltInRegistries.ATTRIBUTE.getHolder(meta.binds()).orElse(null);
+            if (holder == null) {
+                continue;
             }
-        }
-
-        Map<ResourceLocation, Double> result = new HashMap<>();
-        for (Map.Entry<ResourceLocation, double[]> e : sums.entrySet()) {
-            double[] vals = e.getValue();
-            double finalValue = vals[0] * (1.0 + vals[1]) * (1.0 + vals[2]);
-            result.put(e.getKey(), finalValue);
+            result.put(meta.binds(), AttributeValueCalculator.calculateItemValue(itemModifiers, holder));
         }
         return result;
+    }
+
+    /**
+     * Computes the declared base values of a PLAYER-mounted gun without a
+     * player context: declared {@code stats} first, then the metadata default.
+     *
+     * @param gunDef   the resolved gun definition
+     * @param registry the attribute metadata registry
+     * @return a map of bound vanilla attribute id → base value
+     */
+    private static Map<ResourceLocation, Double> computeDeclaredBaseValues(
+            GunDefinition gunDef, Registry<AttributeMeta> registry) {
+        Map<ResourceLocation, Double> result = new HashMap<>();
+        for (Map.Entry<ResourceKey<AttributeMeta>, AttributeMeta> regEntry : registry.entrySet()) {
+            ResourceLocation logicalId = regEntry.getKey().location();
+            AttributeMeta meta = regEntry.getValue();
+            if (!AttributeBindsDegradationHandler.isAttributeRegistered(meta.binds())) {
+                continue;
+            }
+            result.put(meta.binds(), baseValue(gunDef, logicalId, meta));
+        }
+        return result;
+    }
+
+    /**
+     * Resolves a declared base value for a logical attribute: the gun
+     * definition's {@code stats} value takes priority, otherwise the
+     * metadata's default value is used.
+     *
+     * @param gunDef    the resolved gun definition
+     * @param logicalId the logical attribute id
+     * @param meta      the attribute metadata
+     * @return the base value
+     */
+    private static double baseValue(GunDefinition gunDef, ResourceLocation logicalId, AttributeMeta meta) {
+        return gunDef.stats().getOrDefault(logicalId, meta.defaultValue());
     }
 
     // ------------------------------------------------------------------
@@ -323,41 +313,27 @@ public final class AttributeTooltipBuilder {
     /**
      * Collects visible attribute entries from the registry.
      *
-     * <p>For each {@link AttributeMeta} entry:
-     * <ol>
-     *   <li>Skip when the {@code binds} target is unregistered
-     *       (degradation).</li>
-     *   <li>Read the current value from the computed map (default
-     *       {@code 0.0} when no modifier targets this attribute).</li>
-     *   <li>Filter: in the default layer, hide entries whose value equals
-     *       the default unless {@code force_show}; in the Ctrl layer, keep
-     *       all.</li>
-     * </ol>
-     * </p>
-     *
      * @param registry  the attribute metadata registry
-     * @param computed  the pre-computed attribute values
-     * @param ctrl      whether Ctrl is held (show all attributes)
-     * @return a list of visible {@link AttributeEntry}
+     * @param computed  the pre-computed attribute values keyed by bound id
+     * @param showAll   {@code true} lists every attribute, {@code false} keeps
+     *                  only non-default values and {@code force_show} entries
+     * @return the visible entries in registry order
      */
     private static List<AttributeEntry> collectEntries(
             Registry<AttributeMeta> registry,
             Map<ResourceLocation, Double> computed,
-            boolean ctrl) {
+            boolean showAll) {
         List<AttributeEntry> entries = new ArrayList<>();
         for (Map.Entry<ResourceKey<AttributeMeta>, AttributeMeta> regEntry : registry.entrySet()) {
             ResourceLocation attrId = regEntry.getKey().location();
             AttributeMeta meta = regEntry.getValue();
 
-            // Degradation: skip attributes whose binds target is unregistered.
             if (!AttributeBindsDegradationHandler.isAttributeRegistered(meta.binds())) {
                 continue;
             }
 
             double currentValue = computed.getOrDefault(meta.binds(), 0.0);
-
-            // Filter: default layer hides default-valued attributes unless force_show.
-            boolean show = ctrl || meta.forceShow() || currentValue != meta.defaultValue();
+            boolean show = showAll || meta.forceShow() || currentValue != meta.defaultValue();
             if (!show) {
                 continue;
             }
@@ -371,10 +347,8 @@ public final class AttributeTooltipBuilder {
     // ------------------------------------------------------------------
 
     /**
-     * Compares two attribute entries for tooltip ordering.
-     *
-     * <p>Primary sort key: {@code priority} descending. Secondary sort key:
-     * attribute id ascending (设计文档 line 1482).</p>
+     * Compares two attribute entries for tooltip ordering: priority
+     * descending, then logical attribute id ascending.
      *
      * @param a the first entry
      * @param b the second entry
@@ -393,14 +367,8 @@ public final class AttributeTooltipBuilder {
     // ------------------------------------------------------------------
 
     /**
-     * Builds a single tooltip line for an attribute entry.
-     *
-     * <p>Format: {@code "  <name>: <value> [unit]"} where the name is coloured
-     * with the metadata {@code color} (via the vanilla attribute's
-     * {@code descriptionId} translation key) and the value is grey
-     * (设计文档 lines 1479-1483). When the metadata declares a {@code unit}
-     * translation key (e.g. {@code modularshoot.unit.per_second}), the
-     * translated unit is appended after the value in the same grey style.</p>
+     * Builds a single tooltip line: {@code "  <name>: <value> [unit]"} with the
+     * name coloured by the metadata {@code color} and the value grey.
      *
      * @param entry the attribute entry to render
      * @return a {@link Component} line
@@ -444,37 +412,23 @@ public final class AttributeTooltipBuilder {
         return Component.literal(bindsId.getPath());
     }
 
-    // ------------------------------------------------------------------
-    // Internal data carrier
-    // ------------------------------------------------------------------
-
     /**
-     * Immutable carrier for the attribute-bar computation result.
+     * Computed attribute values plus the layer they belong to.
      *
-     * @param values                  computed attribute values keyed by the
-     *                                bound vanilla attribute id
-     * @param playerSideWithoutReader whether this is a player-side gun without
-     *                                a resolved attribute holder, i.e. the bar
-     *                                is showing fallback base values
+     * @param values        bound vanilla attribute id → displayed value
+     * @param playerContext {@code true} when the values are the holder's final
+     *                      values, {@code false} when they are base values
      */
-    private record AttributeBarValues(
-            Map<ResourceLocation, Double> values,
-            boolean playerSideWithoutReader
-    ) {
+    private record AttributeBarValues(Map<ResourceLocation, Double> values, boolean playerContext) {
     }
 
     /**
-     * Immutable carrier for a collected attribute entry's id, metadata, and
-     * current value.
+     * One visible attribute row.
      *
-     * @param id    the attribute metadata registry key (logical attribute id)
-     * @param meta  the attribute metadata (display info, default value)
-     * @param value the current computed value
+     * @param id    the logical attribute id (sorting tie-breaker)
+     * @param meta  the attribute metadata
+     * @param value the value to display
      */
-    private record AttributeEntry(
-            ResourceLocation id,
-            AttributeMeta meta,
-            double value
-    ) {
+    private record AttributeEntry(ResourceLocation id, AttributeMeta meta, double value) {
     }
 }

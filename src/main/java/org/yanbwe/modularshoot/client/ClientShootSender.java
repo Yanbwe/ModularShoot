@@ -11,7 +11,7 @@ import net.neoforged.neoforge.network.PacketDistributor;
 
 import org.jetbrains.annotations.Nullable;
 import org.yanbwe.modularshoot.ModularShoot;
-import org.yanbwe.modularshoot.ModularShootAPI;
+import org.yanbwe.modularshoot.api.ModularShootAPI;
 import org.yanbwe.modularshoot.component.GunData;
 import org.yanbwe.modularshoot.component.ModularShootDataComponents;
 import org.yanbwe.modularshoot.network.ShootC2SPacket;
@@ -20,8 +20,8 @@ import org.yanbwe.modularshoot.network.ShootC2SPacket;
  * Client-side shoot-request sender — emits a {@link ShootC2SPacket} every tick
  * while the player holds the attack key with a gun in the main hand.
  *
- * <p>This implements the "request-per-tick" model described in the design doc
- * (§客户端射击请求发送机制). The client performs <em>no</em> rate-limiting and
+ * <p>This implements the "request-per-tick" model.
+ * The client performs <em>no</em> rate-limiting and
  * makes <em>no</em> decision about whether a shot actually fires: it merely
  * streams a continuous "I want to shoot" signal to the server while the attack
  * key is held. The server is the sole authority — it validates the

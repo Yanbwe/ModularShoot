@@ -16,8 +16,7 @@ import org.yanbwe.modularshoot.registry.gun.GunRegistry;
 
 /**
  * {@code /modularshoot gun <命名空间:枪械ID>} subcommand: gives the executor
- * a gun item stack bound to the specified gun definition
- * (设计文档 §调试命令).
+ * a gun item stack bound to the specified gun definition.
  *
  * <p>The gun definition id is validated against the
  * {@code modularshoot:guns} dynamic registry of the executor's current world.
@@ -25,7 +24,9 @@ import org.yanbwe.modularshoot.registry.gun.GunRegistry;
  * exits cleanly without crashing. When the id exists a fresh gun stack
  * (with a random instance uuid) is created via
  * {@link GunRegistry#createGunStack(ResourceLocation)} and added to the
- * executor's inventory; any overflow is dropped at the player's feet.</p>
+ * executor's inventory; any overflow is dropped at the player's feet.
+ * The {@code gun_id} argument completes registered gun ids as the player
+ * types.</p>
  */
 public final class GunSubcommand {
 
@@ -42,6 +43,7 @@ public final class GunSubcommand {
     public static LiteralArgumentBuilder<CommandSourceStack> create() {
         return Commands.literal("gun")
                 .then(Commands.argument("gun_id", ResourceLocationArgument.id())
+                        .suggests(CommandFeedback::suggestGunIds)
                         .executes(GunSubcommand::execute));
     }
 

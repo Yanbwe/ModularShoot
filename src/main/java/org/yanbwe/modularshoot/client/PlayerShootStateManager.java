@@ -3,10 +3,15 @@ package org.yanbwe.modularshoot.client;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Predicate;
 
 import net.minecraft.client.Minecraft;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.Level;
+
+import org.jetbrains.annotations.Nullable;
 
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -15,12 +20,12 @@ import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 
 import org.yanbwe.modularshoot.ModularShoot;
-import org.yanbwe.modularshoot.ModularShootAPI;
+import org.yanbwe.modularshoot.api.ModularShootAPI;
 import org.yanbwe.modularshoot.network.ShootAnimS2CPacket;
 import org.yanbwe.modularshoot.network.ShootAnimSyncService;
 
 /**
- * Client-side per-player shoot animation state manager (设计文档 §第三人称射击动画实现).
+ * Client-side per-player shoot animation state manager.
  *
  * <p>Maintains two independent pieces of per-player state used to drive the
  * third-person shoot animation and the {@code while_firing} texture mode:</p>
@@ -29,9 +34,7 @@ import org.yanbwe.modularshoot.network.ShootAnimSyncService;
  *       player is currently holding the attack key with a gun in the main
  *       hand. This drives the {@code while_firing} shoot-texture selection
  *       mode and is deliberately kept <em>independent</em> from the animation
- *       timer (see design doc §isFiring 标记维护 for the rationale: the timer
- *       peaks for only a few ticks and decays quickly, so reusing it for
- *       low-fire-rate guns would cause texture flicker between shots).</li>
+ *       timer.</li>
  *   <li><b>{@code shootAnimTimer}</b> &mdash; a float timer (in ticks) that
  *       drives the Mixin-injected arm-recoil animation and the
  *       {@code per_shot} shoot-texture selection mode. It decays by 1 per
@@ -56,7 +59,7 @@ import org.yanbwe.modularshoot.network.ShootAnimSyncService;
  * updated when a {@link ShootAnimS2CPacket} arrives, carrying the server's
  * view of that player's {@code isFiring} and {@code shootAnimTimer}. This
  * path has a network RTT delay, consistent with the sound/bullet visual
- * delay, which is acceptable per the design doc.</p>
+ * delay, which is acceptable.</p>
  *
  * <p><b>Tick decay:</b> every client tick, all timers are decremented by 1
  * (stopping at 0). The decay runs <em>before</em> the local-player update so
@@ -82,6 +85,10 @@ public final class PlayerShootStateManager {
     private static final PlayerShootState DEFAULT_STATE = new PlayerShootState(false, 0f);
 
     private final Map<UUID, PlayerShootState> states = new HashMap<>();
+
+    /** Client level the tracked remote states belong to; a change clears them. */
+    @Nullable
+    private ResourceKey<Level> lastDimension;
 
     private PlayerShootStateManager() {
     }
@@ -185,6 +192,38 @@ public final class PlayerShootStateManager {
      */
     public void clear() {
         states.clear();
+        lastDimension = null;
+    }
+
+    /**
+     * Removes remote-player state entries whose entity is no longer present in
+     * the client level (the entity vanished, died and was removed, logged out
+     * or changed dimension). The local player's own entry is never pruned: its
+     * state is recomputed every client tick.
+     *
+     * @param localPlayerUuid the local player UUID
+     * @param stillPresent    predicate returning {@code true} while the remote
+     *                        player is still tracked by the client level
+     * @return the number of entries removed
+     */
+    public int pruneVanished(UUID localPlayerUuid, Predicate<UUID> stillPresent) {
+        int before = states.size();
+        states.keySet().removeIf(uuid -> !uuid.equals(localPlayerUuid) && !stillPresent.test(uuid));
+        return before - states.size();
+    }
+
+    /**
+     * Clears the state of every remote player, keeping the local player's
+     * entry. Used when the client level's dimension changes, where remote
+     * players of the previous dimension are no longer observable.
+     *
+     * @param localPlayerUuid the local player UUID
+     * @return the number of entries removed
+     */
+    public int clearRemoteStates(UUID localPlayerUuid) {
+        int before = states.size();
+        states.keySet().removeIf(uuid -> !uuid.equals(localPlayerUuid));
+        return before - states.size();
     }
 
     /**
@@ -237,6 +276,30 @@ public final class PlayerShootStateManager {
         PlayerShootStateManager mgr = getInstance();
         mgr.tickDecay();
         mgr.updateLocalPlayer(minecraft);
+        mgr.cleanupClientState(minecraft);
+    }
+
+    /**
+     * Clears remote-player state that can no longer be observed: a dimension
+     * change drops every remote entry, and entries whose entity has vanished
+     * from the client level are pruned. The server also sends an explicit
+     * {@code isFiring=false} on logout/dimension change/death; this client-side
+     * cleanup covers lost packets and entities removed without a packet.
+     *
+     * @param minecraft the client instance (player and level non-null)
+     */
+    private void cleanupClientState(Minecraft minecraft) {
+        Player player = minecraft.player;
+        if (player == null || minecraft.level == null) {
+            return;
+        }
+        ResourceKey<Level> dimension = minecraft.level.dimension();
+        UUID localUuid = player.getUUID();
+        if (lastDimension != null && !lastDimension.equals(dimension)) {
+            clearRemoteStates(localUuid);
+        }
+        lastDimension = dimension;
+        pruneVanished(localUuid, uuid -> minecraft.level.getPlayerByUUID(uuid) != null);
     }
 
     /**

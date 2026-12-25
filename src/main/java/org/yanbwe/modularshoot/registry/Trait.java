@@ -14,7 +14,7 @@ import org.yanbwe.modularshoot.registry.gun.Modifier;
  * is supplied by the registry itself and is therefore <strong>not</strong> a
  * field of this record. Callers obtain it from the registry holder/key.</p>
  *
- * <p>JSON keys (see 设计文档 §自定义特性数据包JSON格式, lines 2232-2255):
+ * <p>JSON keys:
  * <ul>
  *   <li>{@code default_value} — required, the boolean default value for the
  *       trait when a gun definition does not explicitly set it.</li>
@@ -33,18 +33,17 @@ import org.yanbwe.modularshoot.registry.gun.Modifier;
 *       earlier in the tooltip. Defaults to {@code 0}.</li>
 *   <li>{@code visual_modifiers} — optional list of visual modifiers that
 *       stack into a bullet's composed style whenever this trait is active
-*       on the firing gun (设计规格 §3 Trait.visualModifiers). Default empty;
+*       on the firing gun. Default empty;
 *       uses {@link Modifier#LIST_CODEC} so a single unrecognised
 *       {@code "type"} decodes to an {@link
 *       org.yanbwe.modularshoot.registry.gun.UnsupportedModifier} sentinel
-*       rather than failing the whole list (spec §5).</li>
+*       rather than failing the whole list.</li>
 * </ul>
 *
 * <p>Runtime behaviour (hook callbacks) is not stored in this record. Traits
 * attach runtime logic through
 * {@link org.yanbwe.modularshoot.trait.TraitHookRegistry} keyed by the trait
-* id. This record only carries the static, hot-reloadable definition data
-* (设计文档 §特性运行时钩子).</p>
+* id. This record only carries the static, hot-reloadable definition data.</p>
 *
 * @param defaultValue    required boolean default value
 * @param description     human-readable description text; empty when absent

@@ -14,6 +14,7 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.yanbwe.modularshoot.trait.TraitHookRegistryTestSupport;
 import org.yanbwe.modularshoot.trait.RemoveReason;
 import org.yanbwe.modularshoot.trait.TraitHookRegistry;
 
@@ -65,7 +66,7 @@ class BulletSpatialIndexTest {
 
     @BeforeEach
     void setUp() {
-        TraitHookRegistry.clear();
+        TraitHookRegistryTestSupport.clear();
         manager = new BulletManager(DIM_KEY);
     }
 
@@ -193,9 +194,7 @@ class BulletSpatialIndexTest {
         }
 
         for (BulletRecord b : manager.getAllBullets()) {
-            long expectedKey = ChunkPos.asLong(
-                    SectionPos.blockToSectionCoord(b.getPosition().x),
-                    SectionPos.blockToSectionCoord(b.getPosition().z));
+            long expectedKey = BulletManager.cellKeyForTests(b.getPosition().x, b.getPosition().z);
             int appearances = 0;
             for (Set<BulletRecord> bucket : manager.getSpatialIndex().values()) {
                 if (bucket.contains(b)) {
@@ -205,7 +204,7 @@ class BulletSpatialIndexTest {
             assertEquals(1, appearances,
                     "each live bullet must appear in exactly one chunk bucket (id=" + b.getBulletId() + ")");
             assertTrue(manager.getSpatialIndex().get(expectedKey).contains(b),
-                    "bullet (id=" + b.getBulletId() + ") must be in the bucket of its current chunk");
+                    "bullet (id=" + b.getBulletId() + ") must be in the bucket of its current 64-block grid cell");
         }
     }
 
@@ -213,18 +212,83 @@ class BulletSpatialIndexTest {
     void crossChunkMoveUpdatesBucketInvariant() {
         BulletRecord moving = bullet(1, new Vec3(0, 0, 0)); // chunk (0, 0)
         manager.addBullet(moving);
-        long oldKey = ChunkPos.asLong(0, 0);
+        long oldKey = BulletManager.cellKeyForTests(0, 0);
         assertTrue(manager.getSpatialIndex().get(oldKey).contains(moving),
-                "bullet must start in its origin chunk bucket");
+                "bullet must start in its origin grid cell bucket");
 
-        // Move across a chunk boundary: x=1000 -> chunk (62, 0).
+        // Move across a grid-cell boundary: x=1000 -> cell (15, 0).
         moving.setPosition(new Vec3(1000, 0, 0));
-        long newKey = ChunkPos.asLong(62, 0);
+        long newKey = BulletManager.cellKeyForTests(1000, 0);
 
         Set<BulletRecord> oldBucket = manager.getSpatialIndex().get(oldKey);
         assertFalse(oldBucket != null && oldBucket.contains(moving),
                 "after cross-chunk move the old bucket must no longer contain the bullet");
         assertTrue(manager.getSpatialIndex().get(newKey).contains(moving),
                 "after cross-chunk move the new bucket must contain the bullet");
+    }
+
+    // ------------------------------------------------------------------
+    // WP-03 / R9: coarse 64-block grid query semantics
+    // ------------------------------------------------------------------
+
+    @Test
+    void resultsAreStablySortedByBulletId() {
+        for (int id : new int[] {7, 3, 9, 1, 5}) {
+            manager.addBullet(bullet(id, new Vec3(id, 0, id)));
+        }
+        List<BulletRecord> result = manager.getActiveBulletsInRange(new Vec3(5, 0, 5), 20.0);
+        assertEquals(List.of(1, 3, 5, 7, 9),
+                result.stream().map(BulletRecord::getBulletId).toList(),
+                "range query must return bullets stably ordered by id");
+    }
+
+    @Test
+    void gridCellsCoverNegativeCoordinates() {
+        // -1 is in cell -1 (block floorDiv semantics), -64 is in cell -1 too,
+        // -65 is in cell -2; a radius crossing zero must find bullets on both sides.
+        BulletRecord negative = bullet(1, new Vec3(-1, 0, -1));
+        BulletRecord farNegative = bullet(2, new Vec3(-1000, 0, -1000));
+        manager.addBullet(negative);
+        manager.addBullet(farNegative);
+
+        assertTrue(manager.getActiveBulletsInRange(new Vec3(0, 0, 0), 5.0).contains(negative),
+                "a bullet just left of the origin must be found");
+        assertFalse(manager.getActiveBulletsInRange(new Vec3(0, 0, 0), 5.0).contains(farNegative));
+        assertTrue(manager.getActiveBulletsInRange(new Vec3(-1000, 0, -1000), 5.0).contains(farNegative),
+                "negative-coordinate cells must be addressable by the query");
+        assertEquals(BulletManager.cellKeyForTests(-1, -1), BulletManager.cellKeyForTests(-64, -64),
+                "-1 and -64 share grid cell (-1, -1)");
+        assertNotEquals(BulletManager.cellKeyForTests(-64, -64), BulletManager.cellKeyForTests(-65, -65),
+                "-65 is the first block of grid cell (-2, -2)");
+    }
+
+    @Test
+    void emptyAndDegenerateRadiiAreHandled() {
+        BulletRecord atCenter = bullet(1, new Vec3(0, 0, 0));
+        BulletRecord atTen = bullet(2, new Vec3(10, 0, 0));
+        manager.addBullet(atCenter);
+        manager.addBullet(atTen);
+
+        assertEquals(List.of(1), manager.getActiveBulletsInRange(Vec3.ZERO, 0.0).stream()
+                        .map(BulletRecord::getBulletId).toList(),
+                "radius 0 returns only bullets at the exact center");
+        assertTrue(manager.getActiveBulletsInRange(new Vec3(10_000, 0, 10_000), 10.0).isEmpty(),
+                "a query over empty cells returns nothing");
+        assertTrue(manager.getActiveBulletsInRange(Vec3.ZERO, Double.NaN).isEmpty(),
+                "NaN radius returns nothing");
+        assertTrue(manager.getActiveBulletsInRange(Vec3.ZERO, -1.0).isEmpty(),
+                "negative radius returns nothing");
+        assertEquals(2, manager.getActiveBulletsInRange(Vec3.ZERO, Double.POSITIVE_INFINITY).size(),
+                "an infinite radius falls back to all non-empty cells");
+    }
+
+    @Test
+    void removingLastBulletPrunesItsCellBucket() {
+        BulletRecord only = bullet(1, new Vec3(500, 0, 500));
+        manager.addBullet(only);
+        assertFalse(manager.getSpatialIndex().isEmpty());
+        manager.removeBullet(1, RemoveReason.MANUAL);
+        assertTrue(manager.getSpatialIndex().isEmpty(),
+                "empty grid cells must be pruned from the index");
     }
 }

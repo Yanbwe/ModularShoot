@@ -11,7 +11,6 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.damagesource.DamageType;
-import org.yanbwe.modularshoot.ModularShoot;
 import org.yanbwe.modularshoot.degradation.AttributeBindsDegradationHandler;
 import org.yanbwe.modularshoot.plugin.PluginDefinition;
 import org.yanbwe.modularshoot.plugin.PluginModifier;
@@ -19,10 +18,10 @@ import org.yanbwe.modularshoot.registry.ModularShootRegistries;
 import org.yanbwe.modularshoot.registry.gun.GunDefinition;
 import org.yanbwe.modularshoot.registry.shooter.ShooterDefinition;
 import org.yanbwe.modularshoot.registry.variant.VariantDefinition;
+import org.yanbwe.modularshoot.state.StateDefinition;
 
 /**
- * Post-reload cross-reference validator for the framework datapack tables
- * (设计文档 §数据包JSON加载失败错误处理, D1 修复).
+ * Post-reload cross-reference validator for the framework datapack tables.
  *
  * <p>Each framework table can reference other tables (a gun's {@code stats}
  * keys reference {@code attribute_meta} entries) and vanilla registries (a
@@ -100,6 +99,10 @@ public final class CrossReferenceValidator {
             checkTableKeys(gunId, "slots", "plugin_types", gun.slots().keySet(), typeKeys);
             checkTableKeys(gunId, "variants", "variants", gun.variants().keySet(), variantKeys);
             checkSounds(gunId, gun);
+            checkExtraValues(gunId, gun.extraValues());
+            for (DiagnosticIssue issue : GunDatapackLoader.validateDefinitionErrors(gunId, gun)) {
+                DatapackErrorHandler.report(issue);
+            }
         }
     }
 
@@ -140,6 +143,27 @@ public final class CrossReferenceValidator {
      */
     public static void validatePlugins(
             ReloadSharedEntries shared, Map<ResourceLocation, PluginDefinition> plugins) {
+        validatePlugins(shared, plugins, Map.of());
+    }
+
+    /**
+     * Raw-resource variant of
+     * {@link #validatePlugins(ReloadSharedEntries, Map)}. The tolerant modifier
+     * decoder drops entries with malformed attributes, so decoded indexes no
+     * longer match the source array once anything was dropped. The validator's
+     * raw scan supplies the original index of each retained modifier keyed by
+     * plugin id; only that mapping is used for indexed pointers. Without it
+     * (direct callers or headless validation) warnings use the list-level
+     * pointer {@code /modifiers} rather than a fabricated position.
+     *
+     * @param shared             the reload's shared registry snapshot
+     * @param plugins            the loaded plugin id to {@link PluginDefinition} entries
+     * @param rawModifierIndexes raw source indexes of retained modifiers, in
+     *                           decoded order, keyed by plugin id
+     */
+    static void validatePlugins(
+            ReloadSharedEntries shared, Map<ResourceLocation, PluginDefinition> plugins,
+            Map<ResourceLocation, List<Integer>> rawModifierIndexes) {
         if (plugins.isEmpty()) {
             return;
         }
@@ -150,13 +174,14 @@ public final class CrossReferenceValidator {
         for (Map.Entry<ResourceLocation, PluginDefinition> entry : plugins.entrySet()) {
             ResourceLocation pluginId = entry.getKey();
             PluginDefinition plugin = entry.getValue();
-            checkModifierAttributes(pluginId, plugin);
+            checkModifierAttributes(pluginId, plugin, rawModifierIndexes.get(pluginId));
             checkTableKeys(pluginId, "traits", "traits", plugin.traits().keySet(), traitKeys);
             checkTableKeys(pluginId, "adds_variants", "variants",
                     plugin.addsVariants().keySet(), variantKeys);
             checkTableKeys(pluginId, "adds_slots", "plugin_types",
                     plugin.addsSlots().keySet(), typeKeys);
             checkPluginTags(pluginId, plugin, allTypeTags);
+            checkExtraValues(pluginId, plugin.extraValues());
         }
     }
 
@@ -193,7 +218,7 @@ public final class CrossReferenceValidator {
         }
         Set<ResourceLocation> traitKeys = shared.keys(ModularShootRegistries.TRAITS_KEY);
         Set<ResourceLocation> metaKeys = shared.keys(ModularShootRegistries.ATTRIBUTE_META_KEY);
-        Registry<DamageType> damageTypes = shared.access().registryOrThrow(Registries.DAMAGE_TYPE);
+        Registry<DamageType> damageTypes = shared.access().registry(Registries.DAMAGE_TYPE).orElse(null);
         for (Map.Entry<ResourceLocation, VariantDefinition> entry : variants.entrySet()) {
             ResourceLocation variantId = entry.getKey();
             VariantDefinition variant = entry.getValue();
@@ -201,12 +226,16 @@ public final class CrossReferenceValidator {
             checkTableKeys(variantId, "stats", "attribute_meta",
                     variant.stats().keySet(), metaKeys);
             variant.damageType().ifPresent(damageType -> {
-                if (!damageTypes.containsKey(damageType)) {
-                    DatapackErrorHandler.logReferenceWarning(variantId,
+                if (damageTypes != null && !damageTypes.containsKey(damageType)) {
+                    DatapackErrorHandler.logReferenceWarning(variantId, "/damage_type",
                             "damage_type '" + damageType
                                     + "' is not registered in the vanilla damage type registry");
                 }
             });
+            if (!Double.isFinite(variant.baseWeight())) {
+                DatapackErrorHandler.logReferenceWarning(variantId, "/base_weight",
+                        "base_weight must be a finite number, got " + variant.baseWeight());
+            }
         }
     }
 
@@ -243,11 +272,64 @@ public final class CrossReferenceValidator {
             return;  // 注册表缺失时静默
         }
         Set<ResourceLocation> metaKeys = shared.keys(ModularShootRegistries.ATTRIBUTE_META_KEY);
+        Set<ResourceLocation> traitKeys = shared.keys(ModularShootRegistries.TRAITS_KEY);
         for (Map.Entry<ResourceLocation, ShooterDefinition> entry : shooters.entrySet()) {
             ResourceLocation shooterId = entry.getKey();
             ShooterDefinition shooter = entry.getValue();
+            checkTableKeys(shooterId, "stats", "attribute_meta",
+                    shooter.stats().keySet(), metaKeys);
+            checkTableKeys(shooterId, "traits", "traits",
+                    shooter.traits().keySet(), traitKeys);
             checkTableKeys(shooterId, "attribute_binds", "attribute_meta",
                     new HashSet<>(shooter.attributeBinds()), metaKeys);
+            shooter.shootSound().ifPresent(sound -> {
+                if (!BuiltInRegistries.SOUND_EVENT.containsKey(sound.id())) {
+                    DatapackErrorHandler.logReferenceWarning(shooterId, "/shoot_sound/id",
+                            "shoot_sound id '" + sound.id()
+                                    + "' references an unregistered sound event");
+                }
+            });
+        }
+    }
+
+    /**
+     * Validates state visual conditions against the {@code states} table.
+     * Each {@code visual_modifiers[i].condition.state} must name a registered
+     * state; missing states emit a WARN with that field path.
+     *
+     * @param access the reloaded registry access
+     * @param states the loaded state id to definition map
+     */
+    public static void validateStates(
+            RegistryAccess access, Map<ResourceLocation, StateDefinition> states) {
+        validateStates(new ReloadSharedEntries(access), states);
+    }
+
+    /**
+     * Shared-registry variant of {@link #validateStates(RegistryAccess, Map)}.
+     *
+     * @param shared the reload's shared registry snapshot
+     * @param states the loaded state id to definition map
+     */
+    public static void validateStates(
+            ReloadSharedEntries shared, Map<ResourceLocation, StateDefinition> states) {
+        if (states.isEmpty()) {
+            return;
+        }
+        Set<ResourceLocation> stateKeys = shared.keys(ModularShootRegistries.STATES_KEY);
+        for (Map.Entry<ResourceLocation, StateDefinition> entry : states.entrySet()) {
+            ResourceLocation stateId = entry.getKey();
+            List<StateDefinition.StateVisualModifier> modifiers =
+                    entry.getValue().visualModifiers();
+            for (int i = 0; i < modifiers.size(); i++) {
+                ResourceLocation referenced = modifiers.get(i).condition().state();
+                if (referenced != null && !stateKeys.contains(referenced)) {
+                    DatapackErrorHandler.logReferenceWarning(stateId,
+                            "/visual_modifiers/" + i + "/condition/state",
+                            "condition.state '" + referenced
+                                    + "' is not registered in the states table");
+                }
+            }
         }
     }
 
@@ -282,7 +364,7 @@ public final class CrossReferenceValidator {
     /**
      * Pure: true when the plugin's tags match no plugin type's tag set
      * (the plugin can never be installed on any gun). Empty tag sets
-     * never match (审查修复 M4).
+     * never match.
      *
      * @param pluginTags  the plugin's declared tags (string form)
      * @param typeTagSets plugin type id to that type's tag set
@@ -314,9 +396,36 @@ public final class CrossReferenceValidator {
             Set<ResourceLocation> keys, Set<ResourceLocation> registered) {
         for (ResourceLocation key : keys) {
             if (!registered.contains(key)) {
-                DatapackErrorHandler.logReferenceWarning(id,
+                DatapackErrorHandler.logReferenceWarning(id, pointer(field, key),
                         field + " key '" + key + "' is not registered in the "
                                 + table + " table");
+            }
+        }
+    }
+
+    /** Builds an RFC 6901 style pointer for a map key under a top-level field. */
+    private static String pointer(String field, Object key) {
+        return "/" + field + "/" + escapeToken(String.valueOf(key));
+    }
+
+    private static String escapeToken(String token) {
+        return token.replace("~", "~0").replace("/", "~1");
+    }
+
+    /**
+     * Checks that extension values carry finite numbers. {@code extra_values}
+     * keys are free-form namespaced extension names, not references to a
+     * framework table, so unknown keys are valid and never warned.
+     */
+    private static void checkExtraValues(
+            ResourceLocation id, Map<ResourceLocation, Double> extraValues) {
+        for (Map.Entry<ResourceLocation, Double> entry : extraValues.entrySet()) {
+            Double value = entry.getValue();
+            if (value == null || !Double.isFinite(value)) {
+                DatapackErrorHandler.logReferenceWarning(id,
+                        pointer("extra_values", entry.getKey()),
+                        "extra_values value for '" + entry.getKey()
+                                + "' must be a finite number, got " + value);
             }
         }
     }
@@ -337,6 +446,7 @@ public final class CrossReferenceValidator {
             ResourceLocation event = binding.getValue();
             if (!BuiltInRegistries.SOUND_EVENT.containsKey(event)) {
                 DatapackErrorHandler.logReferenceWarning(gunId,
+                        pointer("sounds", binding.getKey()),
                         "sound slot '" + binding.getKey()
                                 + "' references unregistered sound event '" + event
                                 + "'; sound events must be registered by a mod's DeferredRegister");
@@ -348,22 +458,26 @@ public final class CrossReferenceValidator {
      * Emits a {@code WARN} per plugin modifier whose attribute id is not
      * registered in the vanilla {@code ATTRIBUTE} registry.
      *
-     * <p>Bare names default to the {@code modularshoot} namespace, the same
-     * resolution rule as
-     * {@code AttributeModifierService.resolveAttributeHolder}; the shared
-     * registration predicate is
+     * <p>{@link PluginModifier#attribute()} is already a resolved
+     * {@link ResourceLocation} (bare keys received the {@code modularshoot}
+     * namespace at decode time), so the check uses the id verbatim; the
+     * shared registration predicate is
      * {@link AttributeBindsDegradationHandler#isAttributeRegistered}.</p>
      *
-     * @param pluginId the plugin id carrying the modifiers
-     * @param plugin   the plugin definition to check
+     * @param pluginId     the plugin id carrying the modifiers
+     * @param plugin       the plugin definition to check
+     * @param rawIndexes   raw source indexes of the retained modifiers, or
+     *                     {@code null} when no raw scan is available
      */
-    private static void checkModifierAttributes(ResourceLocation pluginId, PluginDefinition plugin) {
-        for (PluginModifier modifier : plugin.modifiers()) {
-            ResourceLocation attrId = modifier.attribute().contains(":")
-                    ? ResourceLocation.parse(modifier.attribute())
-                    : ResourceLocation.fromNamespaceAndPath(ModularShoot.MODID, modifier.attribute());
-            if (!AttributeBindsDegradationHandler.isAttributeRegistered(attrId)) {
+    private static void checkModifierAttributes(ResourceLocation pluginId, PluginDefinition plugin,
+                                                List<Integer> rawIndexes) {
+        List<PluginModifier> modifiers = plugin.modifiers();
+        boolean indexed = rawIndexes != null && rawIndexes.size() == modifiers.size();
+        for (int i = 0; i < modifiers.size(); i++) {
+            PluginModifier modifier = modifiers.get(i);
+            if (!AttributeBindsDegradationHandler.isAttributeRegistered(modifier.attribute())) {
                 DatapackErrorHandler.logReferenceWarning(pluginId,
+                        indexed ? "/modifiers/" + rawIndexes.get(i) + "/attribute" : "/modifiers",
                         "modifier attribute '" + modifier.attribute()
                                 + "' is not registered in the vanilla attribute registry");
             }
@@ -390,7 +504,7 @@ public final class CrossReferenceValidator {
                 .map(ResourceLocation::toString)
                 .collect(Collectors.toSet());
         if (!pluginTags.isEmpty() && pluginTags.stream().noneMatch(allTypeTags::contains)) {
-            DatapackErrorHandler.logReferenceWarning(pluginId,
+            DatapackErrorHandler.logReferenceWarning(pluginId, "/tags",
                     "tags " + pluginTags + " match no plugin type's tags; "
                             + "the plugin cannot be installed on any gun");
         }

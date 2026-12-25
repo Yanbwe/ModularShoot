@@ -25,8 +25,7 @@ import org.yanbwe.modularshoot.state.ModularShootAttachmentTypes;
  * {@link org.yanbwe.modularshoot.network.ModularShootPayloads}; they are
  * consolidated here so the <em>common</em> network class only handles payload
  * type registration plus the server-bound (C→S) handlers, and never references
- * {@code net.minecraft.client} classes directly (任务 6.2 — 客户端 payload
- * handler 移出 common).</p>
+ * {@code net.minecraft.client} classes directly.</p>
  *
  * <p><b>Client-only.</b> This class lives in the {@code client} package and is
  * only ever loaded when an S→C payload is actually handled on the physical
@@ -49,7 +48,7 @@ public final class ClientPayloadHandlers {
     /**
      * Handles a {@link BulletS2CPacket}.
      *
-     * <p>Delegates to {@link BulletRenderManager#handlePacket(BulletS2CPacket)}
+     * <p>Delegates to {@link org.yanbwe.modularshoot.client.render.BulletRenderManager#handlePacket(BulletS2CPacket)}
      * on the main client thread via
      * {@link IPayloadContext#enqueueWork(Runnable)}. The manager is obtained
      * through {@link BulletManager#getClientLevel(Level)} using the client
@@ -98,7 +97,7 @@ public final class ClientPayloadHandlers {
             Vec3 hitPos = new Vec3(payload.hitX(), payload.hitY(), payload.hitZ());
             ClientHitEffectHandler.playHitEffect(
                     mc.level, hitPos, payload.hitType(), payload.hitEntityId(),
-                    payload.soundId());
+                    payload.soundId(), payload.kill());
         });
     }
 
@@ -110,8 +109,7 @@ public final class ClientPayloadHandlers {
      * contained hit through the exact same {@link ClientHitEffectHandler}
      * effect pipeline as the single-hit {@link BulletHitS2CPacket}, so the
      * batched path is fully behaviour-compatible with the unbatched one — the
-     * only difference is that several same-tick hits arrive in one payload
-     * (阶段 2 / 任务 2.4 命中广播聚合).</p>
+     * only difference is that several same-tick hits arrive in one payload.</p>
      *
      * @param payload the batched hit packet
      * @param context the payload context
@@ -125,7 +123,7 @@ public final class ClientPayloadHandlers {
             for (BulletHitS2CPacket hit : payload.hits()) {
                 Vec3 hitPos = new Vec3(hit.hitX(), hit.hitY(), hit.hitZ());
                 ClientHitEffectHandler.playHitEffect(
-                        mc.level, hitPos, hit.hitType(), hit.hitEntityId(), hit.soundId());
+                        mc.level, hitPos, hit.hitType(), hit.hitEntityId(), hit.soundId(), hit.kill());
             }
         });
     }
@@ -153,7 +151,7 @@ public final class ClientPayloadHandlers {
      * {@code gunInstanceUuid} no longer matches the current main-hand gun
      * (stale sync arriving after a weapon switch) is dropped wholesale so
      * neither the stack component nor the store is contaminated with the
-     * previous gun's data (描边污染修复).</p>
+     * previous gun's data.</p>
      *
      * @param payload the gun-sync packet
      * @param context the payload context
@@ -191,7 +189,7 @@ public final class ClientPayloadHandlers {
      * {@link org.yanbwe.modularshoot.state.PlayerStateData} is installed onto
      * the local player through {@code setData}, so subsequent
      * {@code PlayerState.of(player)} reads reflect the server's
-     * eventually-consistent state (任务 3.3 — PlayerState 同步节流).</p>
+     * eventually-consistent state.</p>
      *
      * @param payload the per-player state packet
      * @param context the payload context

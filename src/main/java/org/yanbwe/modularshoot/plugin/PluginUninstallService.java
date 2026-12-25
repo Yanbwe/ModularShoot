@@ -47,9 +47,7 @@ import org.yanbwe.modularshoot.util.GunRecognition;
  *       {@code null}, the plugin is silently discarded.</li>
  *   <li><b>{@code force}</b> &mdash; when {@code true}, locked plugins are
  *       removed regardless of their {@code locked} flag and the
- *       overflow pre-check is bypassed (设计规格 §adds_slots 槽位扩展 §6.2:
- *       a force-removed slot-adding plugin leaves the over-capacity plugins
- *       in place; they stay installed but the slot cannot accept new ones).
+ *       overflow pre-check is bypassed.
  *       When {@code false}, locked plugins are skipped (not removed) and
  *       reported as {@code success = false}, and a plugin whose removal
  *       would overflow a slot type is rejected with
@@ -60,7 +58,7 @@ import org.yanbwe.modularshoot.util.GunRecognition;
  *       definition is missing from the {@code modularshoot:plugins} registry
  *       (degraded) is <b>never</b> returned even when {@code returnItems} is
  *       {@code true}; it is silently destroyed instead, since there is no
- *       definition to bind the returned stack to (设计文档 §插件 pluginId 失效降级).</li>
+ *       definition to bind the returned stack to.</li>
  * </ul>
  *
  * <h2>Instance-uuid locating</h2>
@@ -82,7 +80,7 @@ import org.yanbwe.modularshoot.util.GunRecognition;
  *   <li>the plugin is removed from the {@code gun_data} component and
  *       {@link AttributeModifierService#refreshModifiers} is called
  *       (deferred to the end of a batch uninstall, see
- *       {@link PostPluginUninstallEvent} javadoc, 审查 O6);</li>
+ *       {@link PostPluginUninstallEvent} javadoc);</li>
  *   <li>{@link PostPluginUninstallEvent} &mdash; not cancelable.</li>
  * </ol>
  * <p>In batch operations a cancelled plugin is skipped and the framework
@@ -158,7 +156,7 @@ public final class PluginUninstallService {
 
     /**
      * Private overload with an explicit modifier-refresh policy
-     * (审查优化 P4: 批量卸载合并).
+     * (批量卸载合并).
      *
      * <p>Batch operations ({@link #uninstallByUuids}) pass
      * {@code deferModifierRefresh = true} so the whole batch refreshes the
@@ -191,7 +189,7 @@ public final class PluginUninstallService {
             return new UninstallResult(false, null, instanceUuid, UninstallResult.Reason.UUID_NOT_FOUND);
         }
         PluginInstance plugin = target.get();
-        // 预检门（审查修复 M7）：locked 优先于 wouldOverflow 报告；force 时
+        // 预检门：locked 优先于 wouldOverflow 报告；force 时
         // 短路不计算 removalCausesOverflow（避免无效注册表查询，与重构前等价）。
         UninstallResult.Reason gate = preflightReason(force, plugin.locked(),
                 !force && EffectiveSlotService.removalCausesOverflow(
@@ -206,7 +204,7 @@ public final class PluginUninstallService {
             return new UninstallResult(false, plugin.pluginId(), instanceUuid, UninstallResult.Reason.CANCELED);
         }
         // Re-read after the pre-event so listener mutations are not clobbered
-        // (审查修复: 与安装路径的写回前重读对齐).
+        // (与安装路径的写回前重读对齐).
         GunData latest = readGunData(gun, registryAccess);
         removePluginFromGun(gun, latest != null ? latest : gunData, instanceUuid);
         if (returnItems && player != null
@@ -227,7 +225,7 @@ public final class PluginUninstallService {
      * <p>Candidates are the installed plugins that are either unlocked or
      * would be force-removed; when {@code force} is {@code false}, plugins
      * whose removal would overflow a slot type are excluded from the
-     * candidates as well (设计规格 §adds_slots 槽位扩展 §6.3). One is picked
+     * candidates as well. One is picked
      * uniformly at random and delegated to {@link #uninstallPlugin}. When no
      * candidate is available (empty list, all locked without {@code force},
      * or every uninstallable plugin would overflow) the result is
@@ -261,10 +259,10 @@ public final class PluginUninstallService {
         }
         List<PluginInstance> candidates = gunData.installedPlugins().stream()
                 // Non-force candidates exclude plugins whose removal would
-                // overflow a slot type (设计规格 §adds_slots 槽位扩展 §6.3);
+                // overflow a slot type;
                 // force bypasses both the locked and the overflow checks.
                 // The !force && guard short-circuits the registry query for
-                // forced uninstalls (审查修复 M7).
+                // forced uninstalls.
                 .filter(p -> isRandomCandidate(force, p.locked(),
                         !force && EffectiveSlotService.removalCausesOverflow(
                                 gunData, p, registryAccess)))
@@ -360,8 +358,7 @@ public final class PluginUninstallService {
      *
      * <p>This is a read-only query; it does not modify the stack and does not
      * require a {@link RegistryAccess}. Gun recognition uses the degraded
-     * channel (component + Java-API binding only, 设计规格 物品绑定系统
-     * §4.1), so a bound gun whose {@code gun_data} has not been attached yet
+     * channel (component + Java-API binding only), so a bound gun whose {@code gun_data} has not been attached yet
      * reports an empty list. The returned list is the immutable list stored
      * in the {@code gun_data} component (or an empty list when the stack is
      * invalid).</p>
@@ -382,8 +379,7 @@ public final class PluginUninstallService {
     // ---- helpers -------------------------------------------------------
 
     /**
-     * 纯函数：卸载预检门（审查修复 M7，设计规格 §adds_slots 槽位扩展 §6.1
-     * 检查规则）。非 force 时 locked 优先于 wouldOverflow 报告（与原内联
+     * 纯函数：卸载预检门。非 force 时 locked 优先于 wouldOverflow 报告（与原内联
      * 决策段顺序一致）；force 一律放行（返回 {@code null}）。
      *
      * @param force        {@code true} 时绕过全部预检
@@ -407,8 +403,7 @@ public final class PluginUninstallService {
     }
 
     /**
-     * 纯函数：随机卸载候选判定（审查修复 M7，设计规格 §adds_slots 槽位扩展
-     * §6.3 各卸载入口的行为）。force 绕过 locked 与超编检查；非 force 时
+     * 纯函数：随机卸载候选判定。force 绕过 locked 与超编检查；非 force 时
      * 锁定或卸载会超编的插件都不是候选。
      *
      * @param force        {@code true} 时全部已装插件都是候选
@@ -426,7 +421,7 @@ public final class PluginUninstallService {
      *
      * @param gun            the stack to inspect
      * @param registryAccess the runtime registry view used for binding-aware
-     *                       gun recognition (设计规格 物品绑定系统 §4.1)
+     *                       gun recognition 
      * @return the {@link GunData}, or {@code null} when the stack is not a
      *         binding-aware gun or carries no {@code gun_data} component
      */
@@ -520,7 +515,7 @@ public final class PluginUninstallService {
             anyRemoved |= result.success();
             results.add(result);
         }
-        // 审查优化 P4: 批量卸载只做一次全量修饰符刷新（每插件一次的
+        // 批量卸载只做一次全量修饰符刷新（每插件一次的
         // refreshModifiers 会迭代整个 attribute_meta 注册表 + 剩余插件）。
         if (anyRemoved) {
             AttributeModifierService.refreshModifiers(gun, registryAccess);

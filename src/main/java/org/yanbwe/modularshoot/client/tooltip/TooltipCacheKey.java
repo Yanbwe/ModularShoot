@@ -4,6 +4,7 @@ import net.minecraft.core.Registry;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.item.ItemStack;
+import org.yanbwe.modularshoot.registry.DefinitionGeneration;
 import org.yanbwe.modularshoot.registry.ModularShootRegistries;
 
 /**
@@ -18,10 +19,13 @@ import org.yanbwe.modularshoot.registry.ModularShootRegistries;
  *       {@code gun_instance_uuid}), so a stack with different components or a
  *       different instance gets its own key.</li>
  *   <li><b>Registry version</b> — derived from the identity of the framework's
- *       datapack {@link Registry} instances. A {@code /reload} swaps these
- *       instances, so the version changes and prior entries are never reused
- *       (key-based invalidation, safe across the render thread / main-thread
- *       reload split).</li>
+ *       datapack {@link Registry} instances plus
+ *       {@link DefinitionGeneration#current()}. A {@code /reload} swaps the
+ *       instances, while Java API registration/unregistration and provider
+ *       refresh/unregistration advance the generation without replacing a
+ *       registry; either change alters the version, so prior entries are
+ *       never reused (key-based invalidation, safe across the render thread /
+ *       main-thread mutation split).</li>
  *   <li><b>Modifier keys</b> — Ctrl/Alt/Shift state, which expands different
  *       tooltip sections.</li>
  *   <li><b>Data version</b> — a caller-supplied counter for mutable per-gun
@@ -30,9 +34,8 @@ import org.yanbwe.modularshoot.registry.ModularShootRegistries;
  *       so that tooltips re-render when the gun's authoritative data changes
  *       even though the rest of the key is unchanged.</li>
  * </ul>
- * </p>
  *
- * <p><b>Remaining per-frame cost (审查 Low):</b> {@link #of} still calls
+ * <p><b>Remaining per-frame cost:</b> {@link #of} still calls
  * {@link ItemStack#hashItemAndComponents} on <em>every</em> key construction,
  * which recursively hashes the item plus its full component map (including the
  * per-stack {@code GunData} state tag) each frame the mouse hovers the item.
@@ -45,7 +48,7 @@ import org.yanbwe.modularshoot.registry.ModularShootRegistries;
  * bounded and correct-by-construction, the per-frame recursive hash is accepted
  * and documented rather than traded for a subtle cache-correctness risk.</p>
  *
- * <p><b>Collision tolerance (审查 Low):</b> the key folds its inputs into a
+ * <p><b>Collision tolerance:</b> the key folds its inputs into a
  * handful of {@code int}s (stack identity, registry version, data version), so
  * two genuinely different input sets can in principle collide to the same key.
  * This is an accepted, <em>lossy</em> short-term cache: the per-frame O(1)
@@ -53,7 +56,6 @@ import org.yanbwe.modularshoot.registry.ModularShootRegistries;
  * collision would at worst return a briefly-stale tooltip that corrects on the
  * next LRU eviction / clear — it can never return a wrong-but-persistent
  * result. Callers must not rely on the key being injective across all inputs.</p>
- * </p>
  *
  * @param stackIdentity   the item + components hash of the tooltip'd stack
  * @param registryVersion the version derived from the framework registry
@@ -110,7 +112,7 @@ public record TooltipCacheKey(
     }
 
     /**
-     * Computes a stable-enough version for the framework's datapack registries.
+     * Computes a stable-enough version for the framework's definition view.
      *
      * <p>Reload swaps the {@link Registry} instances, so
      * {@link System#identityHashCode} differs between reloads by construction.
@@ -119,11 +121,20 @@ public record TooltipCacheKey(
      * framework registries consulted by tooltips are folded in, so the version
      * is cheap to compute per frame.</p>
      *
+     * <p>The current {@link DefinitionGeneration} is folded in as well:
+     * Java API registration, re-registration or unregistration and provider
+     * registration, successful refresh or unregistration change the winning
+     * definitions without swapping any registry instance. Mixing the
+     * generation into this version invalidates tooltip keys and the plugin
+     * reverse index for those mutations too.</p>
+     *
      * @param access the runtime registry view
-     * @return an int version that changes when any framework registry is swapped
+     * @return an int version that changes when any framework registry is
+     *         swapped or the definition generation advances
      */
     public static int registryVersion(RegistryAccess access) {
         int version = 1;
+        version = version * 31 + Long.hashCode(DefinitionGeneration.current());
         version = fold(version, access, ModularShootRegistries.PLUGINS_KEY);
         version = fold(version, access, ModularShootRegistries.PLUGIN_TYPES_KEY);
         version = fold(version, access, ModularShootRegistries.GUNS_KEY);

@@ -14,8 +14,7 @@ import org.yanbwe.modularshoot.ModularShoot;
 import org.yanbwe.modularshoot.network.PlayerStateSyncService;
 
 /**
- * Server-side tick handler that flushes throttled per-player state syncs
- * (任务 3.3 — PlayerState 同步节流, mirroring {@link GunSyncTickHandler}).
+ * Server-side tick handler that flushes throttled per-player state syncs.
  *
  * <p>Listens to {@link LevelTickEvent.Post} on the game bus. After each server
  * level finishes its tick work, the handler iterates every online player in

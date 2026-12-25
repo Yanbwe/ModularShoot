@@ -7,104 +7,94 @@ import java.util.Objects;
 import java.util.concurrent.CopyOnWriteArrayList;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
-import org.yanbwe.modularshoot.ModularShoot;
+import org.yanbwe.modularshoot.extension.ExtensionInvoker;
 
 /**
  * Registry and execution hub for {@link ShootPredicate}s.
  *
  * <p>Provides the extension point where third-party mods register bespoke
- * pre-shoot conditions (设计文档 §射击条件判断). The framework itself
- * registers zero predicates by default; the ammo system and similar gameplay
- * are intentionally left to other mods.</p>
+ * pre-shoot conditions (ammo, heat, ...). The framework itself registers zero
+ * predicates by default.</p>
  *
- * <p>The predicate list is a {@link CopyOnWriteArrayList} so that registration
- * from mod init threads and iteration from the server shoot path do not
- * require external synchronisation. Registration happens rarely (during mod
- * init) while iteration happens on every shot; the copy-on-write cost is
- * therefore paid on the rare path and iteration is lock-free.</p>
- *
- * <p>All methods are static; the class is not instantiable.</p>
+ * <p>The predicate list is a {@link CopyOnWriteArrayList} so registration from
+ * mod init threads and iteration from the server shoot path need no external
+ * synchronisation.</p>
  */
 public final class ShootPredicateRegistry {
 
-    /**
-     * Thread-safe list of predicates registered by third-party mods.
-     */
     private static final CopyOnWriteArrayList<ShootPredicate> PREDICATES = new CopyOnWriteArrayList<>();
 
     private ShootPredicateRegistry() {
     }
 
     /**
-     * Registers a custom shoot predicate.
-     *
-     * <p>Registered predicates are executed by {@link #testAll} on every shot,
-     * after the framework's fire-rate control passes. The first predicate
-     * that returns a failing {@link ShootPredicateResult} aborts the shot.</p>
-     *
-     * <p>Registration is idempotent (审查 E6): registering the same predicate
-     * instance again is a silent no-op, so hot-reloaded mod environments and
-     * duplicated init paths cannot stack identical predicates. Predicates
-     * without a custom {@code equals} are compared by identity.</p>
-     *
-     * <p>Safe to call during mod common-setup; the underlying list is
-     * thread-safe.</p>
+     * Registers a custom shoot predicate. Registration is idempotent for the same
+     * instance (identity unless the predicate defines {@code equals}).
      *
      * @param predicate the predicate to register; must not be {@code null}
      */
-    public static void register(ShootPredicate predicate) {
+    public static org.yanbwe.modularshoot.registry.RegistrationHandle register(ShootPredicate predicate) {
         Objects.requireNonNull(predicate, "predicate");
         PREDICATES.addIfAbsent(predicate);
+        return org.yanbwe.modularshoot.registry.RegistrationHandle.of("shoot_predicates", null, () -> PREDICATES.remove(predicate));
     }
 
     /**
      * Returns the registered predicates.
      *
-     * @return an immutable copy of the current predicate list; never
-     *         {@code null}, empty when no predicates have been registered
+     * @return an immutable copy of the current predicate list; never {@code null}
      */
     public static List<ShootPredicate> getPredicates() {
         return Collections.unmodifiableList(new ArrayList<>(PREDICATES));
     }
 
     /**
-     * Runs every registered predicate against the shooting player and gun.
+     * Runs every registered predicate in registration order and aggregates the
+     * decisions into one {@link ShootDecision}.
      *
-     * <p>Predicates are executed in registration order. Iteration
-     * short-circuits on the first failing result: per the design contract
-     * "any predicate returning failure aborts the shot" (设计文档
-     * §射击时序步骤三), remaining predicates are not run once a failure is
-     * observed. When no predicates are registered the shot trivially passes.</p>
+     * <p>The first denying predicate short-circuits: its reason is returned and
+     * no later predicate runs. Allowing predicates contribute their
+     * {@link PostShootAction}s in registration order; the caller executes them
+     * only after the shot was successfully fired. When no predicates are
+     * registered the shot trivially passes.</p>
      *
-     * <p>Exception isolation: a predicate that throws an exception is logged
-     * and skipped; the remaining predicates still run and the failure
-     * short-circuit is unaffected (抛异常的第三方 predicate 被记录并跳过，
-     * 继续执行其余 predicate，不影响首败短路).</p>
+     * <p>Every predicate is invoked through {@link ExtensionInvoker}: a predicate
+     * that throws or returns {@code null} is logged (rate-limited) and skipped, so
+     * it neither blocks later predicates nor denies the shot.</p>
      *
      * @param player the player attempting to shoot; must not be {@code null}
      * @param gun    the gun item stack being fired; must not be {@code null}
-     * @return {@link ShootPredicateResult#success()} when all registered
-     *         predicates pass (or when none are registered); otherwise the
-     *         first failing {@link ShootPredicateResult}, whose reason should
-     *         be shown to the player on the action bar
+     * @return an allowing decision carrying all collected post-actions, or the
+     *         first denying decision (whose reason is shown on the action bar)
      */
-    public static ShootPredicateResult testAll(Player player, ItemStack gun) {
+    public static ShootDecision testAll(Player player, ItemStack gun) {
         Objects.requireNonNull(player, "player");
         Objects.requireNonNull(gun, "gun");
-        for (ShootPredicate predicate : PREDICATES) {
-            ShootPredicateResult result;
-            try {
-                result = predicate.test(player, gun);
-            } catch (Exception e) {
-                ModularShoot.LOGGER.error(
-                        "ShootPredicate threw an exception; skipping this predicate (player={})",
-                        player, e);
-                continue;
+        return evaluate(PREDICATES, player, gun);
+    }
+
+    /**
+     * Pure aggregation seam used by {@link #testAll} and by unit tests: runs
+     * {@code predicates} in order against the supplied arguments. Arguments are
+     * passed through untouched, so tests may use stub values for predicates
+     * that do not inspect them.
+     */
+    static ShootDecision evaluate(List<ShootPredicate> predicates, Player player, ItemStack gun) {
+        List<PostShootAction> postActions = null;
+        for (ShootPredicate predicate : predicates) {
+            ShootDecision decision = ExtensionInvoker.invoke(
+                    "shoot_predicate:" + predicate.getClass().getName(),
+                    () -> predicate.test(player, gun), ShootDecision.ALLOW);
+            if (!decision.allow()) {
+                return ShootDecision.deny(decision.reason());
             }
-            if (!result.isSuccess()) {
-                return result;
+            if (!decision.postActions().isEmpty()) {
+                if (postActions == null) {
+                    postActions = new ArrayList<>();
+                }
+                postActions.addAll(decision.postActions());
             }
         }
-        return ShootPredicateResult.success();
+        return postActions == null ? ShootDecision.ALLOW : ShootDecision.permit(postActions);
     }
 }

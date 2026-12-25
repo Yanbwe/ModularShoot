@@ -44,9 +44,8 @@ import java.util.Optional;
  *       {@link TooltipUtils#resolveText}, then apply
  *       {@link PluginDefinition#color()} when present.</li>
  * </ul>
- * Fallback when no explicit name is set: the definition id's path portion
- * (e.g. {@code sniper_rifle} from {@code modularshoot:sniper_rifle})
- * (设计文档 §枪械定义: 不指定时使用枪械 ID 的路径部分作为回退名称).</p>
+ * <p>Fallback when no explicit name is set: the definition id's path portion
+ * (e.g. {@code sniper_rifle} from {@code modularshoot:sniper_rifle}).</p>
  *
  * @see org.yanbwe.modularshoot.item.GunItem
  * @see org.yanbwe.modularshoot.item.PluginItem

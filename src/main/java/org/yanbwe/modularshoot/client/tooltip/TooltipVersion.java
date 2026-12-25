@@ -8,7 +8,7 @@ import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import org.jetbrains.annotations.Nullable;
-import org.yanbwe.modularshoot.ModularShootAPI;
+import org.yanbwe.modularshoot.api.ModularShootAPI;
 import org.yanbwe.modularshoot.client.ClientGunDataStore;
 import org.yanbwe.modularshoot.component.GunData;
 import org.yanbwe.modularshoot.component.ModularShootDataComponents;
@@ -16,8 +16,7 @@ import org.yanbwe.modularshoot.state.ModularShootAttachmentTypes;
 import org.yanbwe.modularshoot.state.PlayerStateData;
 
 /**
- * Cheap version derivation for the mutable inputs of a tooltip cache key
- * (阶段 4 / 任务 4.1 审查修复).
+ * Cheap version derivation for the mutable inputs of a tooltip cache key.
  *
  * <p>The original implementation folded the <em>entire</em> recursive
  * {@code CompoundTag.hashCode()} of the {@link ClientGunDataStore} state and of
@@ -40,7 +39,6 @@ import org.yanbwe.modularshoot.state.PlayerStateData;
  *       payload merely causes an occasional cache <em>miss</em> (a rebuild,
  *       never a stale hit), it is the correct short-term-cache trade-off.</li>
  * </ul>
- * </p>
  *
  * <p><b>Stack-side gun data</b> is <em>not</em> versioned here: its state and
  * plugin changes are already captured by {@link ItemStack#hashItemAndComponents}
@@ -48,7 +46,7 @@ import org.yanbwe.modularshoot.state.PlayerStateData;
  * swap (new {@link GunData} with a new state tag) changes the stack hash.
  * Only the cheap {@link GunData#modifierVersion()} counter is folded, because
  * it is an explicit anti-cheat increment that some sync paths may change while
- * the component instance stays referentially stable. Note (审查 Low) that this
+ * the component instance stays referentially stable. Note  that this
  * stack hash is still recomputed recursively on <em>every</em> key
  * construction; see {@link TooltipCacheKey} for the honest per-frame cost
  * statement. A separate incremental stack-state identity is deliberately not
@@ -56,7 +54,7 @@ import org.yanbwe.modularshoot.state.PlayerStateData;
  * disagree on staleness, and the short-term cache accepts the per-frame hash
  * cost in exchange for that correctness guarantee.</p>
  *
- * <p><b>Viewing-context booleans (审查 High fix):</b>
+ * <p><b>Viewing-context booleans:</b>
  * {@code StateTooltipBuilder}/{@code TooltipBuilder} output also depends on two
  * booleans that are <em>not</em> part of the stack / registry / modifier /
  * payload-version inputs:
@@ -72,15 +70,15 @@ import org.yanbwe.modularshoot.state.PlayerStateData;
  * Both are folded into the data version ({@link #holdsGunInMainHand},
  * {@link #isHoveredLocalMainHand}) so a main-hand switch (持枪↔不持枪) invalidates
  * the key even though the stack identity, registry, modifier keys, and
- * {@code PLAYER_STATE} content version are all unchanged.</p>
+ * {@code PLAYER_STATE} content version are all unchanged.
  *
- * <p><b>Player identity in per-player version (审查 Medium fix):</b> the
+ * <p><b>Player identity in per-player version:</b> the
  * per-player stream is tracked by the player UUID, but folding only the
  * resulting <em>counter</em> would let two different players with the same
  * counter collide. The player's UUID is folded into the data version as well,
  * so the key genuinely distinguishes viewers.</p>
  *
- * <p><b>Lifecycle (阶段 7 / 任务 7.1):</b> {@link #clear()} drops the
+ * <p><b>Lifecycle:</b> {@link #clear()} drops the
  * store-owned stream reference (the {@link ClientGunDataStore} state token).
  * It is invoked when the {@link ClientGunDataStore} is cleared on client
  * logout (and on main-hand gun switches) so a previous session's store payload
@@ -89,7 +87,7 @@ import org.yanbwe.modularshoot.state.PlayerStateData;
  * and clearing them would needlessly invalidate per-player tooltip caches
  * while widening the main-thread critical section.</p>
  *
- * <p><b>Threading (阶段 7 / 任务 7.1, 审查 Medium 2):</b> {@code TRACKED} is a
+ * <p><b>Threading:</b> {@code TRACKED} is a
  * non-thread-safe {@link LinkedHashMap}. {@link #versionFor} is reached from
  * the render thread while {@link #clear()} runs on the main thread (logout /
  * main-hand switch), so <em>every</em> access to {@code TRACKED} is guarded by
@@ -104,8 +102,7 @@ public final class TooltipVersion {
      * Token identifying the single {@link ClientGunDataStore} state stream.
      *
      * <p>Package-private so unit tests in this package can assert that
-     * {@link #clear()} drops exactly this stream (阶段 7 / 任务 7.1, 审查
-     * Medium 2 — 最小可测 seam). Not part of the runtime API.</p>
+     * {@link #clear()} drops exactly this stream. Not part of the runtime API.</p>
      */
     static final Object STORE_TOKEN = new Object();
 
@@ -131,7 +128,7 @@ public final class TooltipVersion {
      *
      * <p>Called from the render thread (tooltip building); the whole
      * {@code TRACKED} access is synchronized so it cannot race with
-     * {@link #clear()} on the main thread (阶段 7 / 任务 7.1, 审查 Medium 2).</p>
+     * {@link #clear()} on the main thread.</p>
      *
      * @param token          stable per-stream key (store marker or player UUID)
      * @param currentPayload the current payload reference
@@ -158,12 +155,12 @@ public final class TooltipVersion {
      *
      * <p>Called when the {@link ClientGunDataStore} is cleared (client logout
      * / main-hand switch) so the previous session's store state payload
-     * reference is not retained (阶段 7 / 任务 7.1). After clearing, the next
+     * reference is not retained. After clearing, the next
      * {@link #versionFor} call for the store token starts its counter afresh,
      * which merely causes an occasional tooltip cache miss — never a stale
      * hit.</p>
      *
-     * <p><b>Narrow scope (审查 Medium 2):</b> only the {@link #STORE_TOKEN}
+     * <p><b>Narrow scope:</b> only the {@link #STORE_TOKEN}
      * entry is removed, <em>not</em> the whole map. The per-player streams
      * (keyed by UUID) are bounded by the LRU eviction and clearing them would
      * needlessly invalidate every per-player tooltip cache while widening the
@@ -188,11 +185,10 @@ public final class TooltipVersion {
      *       state payload;</li>
      *   <li>the viewing-context booleans — whether the hovered stack is the
      *       local main hand (store-vs-stack state source) and whether the
-     *       viewer holds a gun (per-player rows shown) — the 审查 High fix so
-     *       a main-hand switch invalidates the key;</li>
+     *       viewer holds a gun (per-player rows shown) — so a main-hand switch
+     *       invalidates the key;</li>
      *   <li>the viewing player's {@code PLAYER_STATE} attachment (identity-
-     *       versioned) plus the player's UUID (审查 Medium fix so distinct
-     *       viewers cannot collide even with equal counters).</li>
+     *       versioned) plus the player's UUID.</li>
      * </ol>
      * Shared by {@link StateTooltipBuilder} and {@link TooltipBuilder} so both
      * the layered caches derive an identical version for the same inputs.</p>
@@ -212,14 +208,14 @@ public final class TooltipVersion {
         version = version * 31 + store.getModifierVersion();
         version = version * 31 + versionFor(STORE_TOKEN, store.getState());
 
-        // 审查 High fix: fold the viewing-context booleans that change the
+        // Fold the viewing-context booleans that change the
         // built output (store-vs-stack state source; whether per-player rows
         // are shown) so a main-hand switch invalidates the key even when every
         // other input (stack / registry / modifiers / PLAYER_STATE) is stable.
         version = version * 31 + (isHoveredLocalMainHand(stack, viewingPlayer) ? 1 : 0);
         version = version * 31 + (holdsGunInMainHand(viewingPlayer) ? 1 : 0);
 
-        // 语言切换失效 (阶段 7 / 任务 7.1): tooltip 文本经 translatable key
+        // 语言切换失效: tooltip 文本经 translatable key
         // 渲染，随客户端语言变化。将当前语言折叠进 data version，语言切换即
         // 使 cache key 变化 → 旧 tooltip 缓存失效重排。
         version = version * 31 + currentLanguage().hashCode();
@@ -227,7 +223,7 @@ public final class TooltipVersion {
         if (viewingPlayer != null) {
             PlayerStateData playerState = viewingPlayer.getData(
                     ModularShootAttachmentTypes.PLAYER_STATE.get());
-            // 审查 Medium fix: fold the player identity (UUID) so two different
+            // Fold the player identity (UUID) so two different
             // viewers with the same per-player version counter produce distinct
             // keys instead of colliding.
             version = version * 31 + viewingPlayer.getUUID().hashCode();
@@ -274,7 +270,7 @@ public final class TooltipVersion {
      * Returns the client's currently selected language code, or a stable
      * sentinel when no live Minecraft client exists (headless tests). Folding
      * this into the mutable-data version makes a language switch invalidate
-     * cached tooltips (阶段 7 / 任务 7.1).
+     * cached tooltips.
      *
      * @return the current language code, or {@code "none"} when no Minecraft
      *         client is available

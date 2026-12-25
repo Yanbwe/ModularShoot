@@ -13,7 +13,7 @@ import org.yanbwe.modularshoot.registry.binding.GunItemBindingRegistry;
 import org.yanbwe.modularshoot.registry.binding.PluginItemBindingRegistry;
 
 /**
- * Internal dual-channel item recognition core (设计规格 物品绑定系统 §4.1).
+ * Internal dual-channel item recognition core.
  *
  * <p>Centralizes the "is this stack a gun/plugin, and to which definition id
  * does it resolve?" logic so both the public {@code ModularShootAPI} facade

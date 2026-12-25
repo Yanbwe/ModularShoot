@@ -9,27 +9,29 @@ import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.common.NeoForge;
 
 import org.jetbrains.annotations.Nullable;
+import org.yanbwe.modularshoot.client.hit.HitMarkerState;
 import org.yanbwe.modularshoot.client.event.ClientBulletHitEvent;
 import org.yanbwe.modularshoot.network.BulletHitS2CPacket.HitType;
 
 /**
  * Plays client-side hit effects when a
- * {@link org.yanbwe.modularshoot.network.BulletHitS2CPacket} is received
- * (设计文档 §BulletHitS2CPacket 客户端处理, lines 2033-2035).
+ * {@link org.yanbwe.modularshoot.network.BulletHitS2CPacket} is received.
  *
  * <p>The server is the sole authority on hit resolution and damage; this
  * handler only renders feedback and never mutates game state. The framework
  * deliberately spawns <b>no</b> default hit particles — visual effects are
  * left entirely to extensions via {@link ClientBulletHitEvent}. The only
  * default behaviour here is playing the data-driven hit sound resolved from
- * the gun definition's {@code sounds} slots — silent when not configured.
- * Before playing, a {@link ClientBulletHitEvent} is posted to the game bus;
- * cancelling it skips the default sound entirely.</p>
+ * the gun definition's {@code sounds} slots — silent when not configured —
+ * and showing the short-lived crosshair hit marker (white hit, red kill,
+ * grey block hit; see {@link HitMarkerState}). Before playing, a
+ * {@link ClientBulletHitEvent} is posted to the game bus; cancelling it skips
+ * both default effects entirely so extensions can take over.</p>
  *
  * <p><b>Client-only.</b> Referenced solely from the S→C payload handler in
  * {@link org.yanbwe.modularshoot.client.ClientPayloadHandlers}, invoked only
  * on the physical client via {@code enqueueWork}. Uses only vanilla sound
- * resources as placeholders (设计文档 §客户端资源).</p>
+ * resources as placeholders.</p>
  *
  * @see HitType
  */
@@ -52,7 +54,7 @@ public final class ClientHitEffectHandler {
      *
      * <p>As an entry hook, a {@link ClientBulletHitEvent} is posted to the
      * game bus before any effect is played. Subscribers may cancel the event
-     * to skip the default sound entirely (设计文档 §音效系统 — 命中特效钩子).</p>
+     * to skip the default sound entirely.</p>
      *
      * @param level       the client world
      * @param hitPos      the exact world-space hit point
@@ -62,19 +64,21 @@ public final class ClientHitEffectHandler {
      * @param soundId     data-driven hit sound id resolved by the server from
      *                    the gun definition's {@code sounds} slots, or
      *                    {@code null} when not configured (silent)
+     * @param kill        whether the hit killed its target
      */
     public static void playHitEffect(
             ClientLevel level, Vec3 hitPos, HitType hitType, int hitEntityId,
-            @Nullable ResourceLocation soundId) {
+            @Nullable ResourceLocation soundId, boolean kill) {
         if (NeoForge.EVENT_BUS.post(
-                new ClientBulletHitEvent(level, hitPos, hitType, hitEntityId, soundId)).isCanceled()) {
+                new ClientBulletHitEvent(level, hitPos, hitType, hitEntityId, soundId, kill)).isCanceled()) {
             return;
         }
+        HitMarkerState.shared().trigger(hitType, kill, System.nanoTime());
         playConfiguredSound(level, hitPos, soundId);
     }
 
     /**
-     * 播放数据驱动的命中音效（设计文档 §音效系统）。
+     * 播放数据驱动的命中音效。
      *
      * <p>音效 ID 由服务端从枪械定义 {@code sounds} 槽位解析并随
      * {@code BulletHitS2CPacket} 下发；ID 为 null（未配置槽位）或对应的

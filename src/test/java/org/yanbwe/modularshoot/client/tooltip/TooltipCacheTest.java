@@ -5,7 +5,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import net.minecraft.core.MappedRegistry;
 import net.minecraft.core.Registry;
 import net.minecraft.core.RegistryAccess;
@@ -14,8 +16,10 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
 import org.junit.jupiter.api.Test;
 import org.yanbwe.modularshoot.plugin.PluginDefinition;
+import org.yanbwe.modularshoot.plugin.PluginRegistry;
 import org.yanbwe.modularshoot.plugin.PluginTypeDefinition;
 import org.yanbwe.modularshoot.registry.ModularShootRegistries;
+import org.yanbwe.modularshoot.registry.RegistrationHandle;
 import org.yanbwe.modularshoot.registry.gun.TextureScaleMode;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -321,8 +325,183 @@ class TooltipCacheTest {
     }
 
     // ------------------------------------------------------------------
+    // Definition generation invalidation (no registry swap)
+    // ------------------------------------------------------------------
+
+    @Test
+    void definitionGenerationChangesInvalidateTooltipCacheWithoutRegistrySwap() {
+        RegistryAccess access = typedRegistryAccess();
+        ItemStack stack = gunStack(1);
+        TooltipCache cache = new TooltipCache();
+        AtomicInteger builds = new AtomicInteger();
+        AtomicReference<String> content = new AtomicReference<>("initial");
+
+        TooltipCacheKey initialKey = TooltipCacheKey.of(stack, access, false, false, false, 0);
+        List<Component> initial = cache.getOrCompute(initialKey, () -> {
+            builds.incrementAndGet();
+            return List.of(Component.literal(content.get()));
+        });
+        assertEquals("initial", initial.get(0).getString());
+        assertEquals(1, builds.get());
+        assertSame(initial, cache.getOrCompute(initialKey, () -> {
+            builds.incrementAndGet();
+            return List.of(Component.literal("unexpected rebuild"));
+        }), "an unchanged generation reuses the cached tooltip");
+        assertEquals(1, builds.get());
+
+        // Java API plugin registration changes definitions without swapping any registry.
+        ResourceLocation javaPluginId = uniqueId("tooltip_java");
+        RegistrationHandle javaHandle = PluginRegistry.registerPlugin(javaPluginId, pluginDef(uniqueGroup("java")));
+        TooltipCacheKey javaKey;
+        try {
+            javaKey = TooltipCacheKey.of(stack, access, false, false, false, 0);
+            assertNotEquals(initialKey, javaKey,
+                    "Java API registration must change the tooltip key without a registry swap");
+            content.set("java-registered");
+            List<Component> afterRegister = cache.getOrCompute(javaKey, () -> {
+                builds.incrementAndGet();
+                return List.of(Component.literal(content.get()));
+            });
+            assertEquals("java-registered", afterRegister.get(0).getString(),
+                    "the next build must reflect the Java API registration and not reuse the old entry");
+            assertNotEquals(initial, afterRegister);
+            assertEquals(2, builds.get());
+            assertSame(afterRegister, cache.getOrCompute(javaKey, () -> {
+                builds.incrementAndGet();
+                return List.of(Component.literal("unexpected rebuild"));
+            }), "the new generation entry is cached for repeat lookups");
+            assertEquals(2, builds.get());
+        } finally {
+            assertTrue(javaHandle.unregister());
+        }
+
+        TooltipCacheKey afterJavaUnregister = TooltipCacheKey.of(stack, access, false, false, false, 0);
+        assertNotEquals(javaKey, afterJavaUnregister, "Java API unregistration must change the tooltip key");
+        content.set("java-unregistered");
+        List<Component> afterUnregister = cache.getOrCompute(afterJavaUnregister, () -> {
+            builds.incrementAndGet();
+            return List.of(Component.literal(content.get()));
+        });
+        assertEquals("java-unregistered", afterUnregister.get(0).getString(),
+                "the old Java API generation entry must not be reused after unregistration");
+        assertEquals(3, builds.get());
+
+        // Provider registration, successful refresh and unregistration all advance the generation.
+        ResourceLocation providerPluginId = uniqueId("tooltip_provider");
+        AtomicReference<Map<ResourceLocation, PluginDefinition>> source = new AtomicReference<>(
+                Map.of(providerPluginId, pluginDef(uniqueGroup("provider"))));
+        RegistrationHandle providerHandle = PluginRegistry.registerPluginDefinitionProvider(source::get);
+        TooltipCacheKey providerKey;
+        TooltipCacheKey refreshedKey = null;
+        try {
+            providerKey = TooltipCacheKey.of(stack, access, false, false, false, 0);
+            assertNotEquals(afterJavaUnregister, providerKey, "provider registration must change the tooltip key");
+            content.set("provider-registered");
+            List<Component> afterProvider = cache.getOrCompute(providerKey, () -> {
+                builds.incrementAndGet();
+                return List.of(Component.literal(content.get()));
+            });
+            assertEquals("provider-registered", afterProvider.get(0).getString());
+            assertEquals(4, builds.get());
+
+            source.set(Map.of(providerPluginId, pluginDef(uniqueGroup("provider_refreshed"))));
+            assertTrue(providerHandle.refresh());
+            refreshedKey = TooltipCacheKey.of(stack, access, false, false, false, 0);
+            assertNotEquals(providerKey, refreshedKey, "provider refresh must change the tooltip key");
+            content.set("provider-refreshed");
+            List<Component> afterRefresh = cache.getOrCompute(refreshedKey, () -> {
+                builds.incrementAndGet();
+                return List.of(Component.literal(content.get()));
+            });
+            assertEquals("provider-refreshed", afterRefresh.get(0).getString(),
+                    "the next build must reflect the refreshed provider snapshot");
+            assertNotEquals(afterProvider, afterRefresh);
+            assertEquals(5, builds.get());
+            assertSame(afterRefresh, cache.getOrCompute(refreshedKey, () -> {
+                builds.incrementAndGet();
+                return List.of(Component.literal("unexpected rebuild"));
+            }), "the refreshed generation entry is cached for repeat lookups");
+            assertEquals(5, builds.get());
+        } finally {
+            assertTrue(providerHandle.unregister());
+        }
+
+        TooltipCacheKey afterProviderUnregister = TooltipCacheKey.of(stack, access, false, false, false, 0);
+        assertNotEquals(refreshedKey, afterProviderUnregister,
+                "provider unregistration must change the tooltip key");
+        content.set("provider-unregistered");
+        List<Component> afterProviderGone = cache.getOrCompute(afterProviderUnregister, () -> {
+            builds.incrementAndGet();
+            return List.of(Component.literal(content.get()));
+        });
+        assertEquals("provider-unregistered", afterProviderGone.get(0).getString(),
+                "the old provider generation entry must not be reused after unregistration");
+        assertEquals(6, builds.get());
+    }
+
+    @Test
+    void reverseIndexRebuildsOnDefinitionGenerationChangesWithoutRegistrySwap() {
+        MappedRegistry<PluginDefinition> plugins = registryWithBothPlugins("groupA");
+        MappedRegistry<PluginTypeDefinition> types = registryWithTypes(PLUGIN_A, PLUGIN_B);
+        RegistryAccess access = pluginAccess(plugins, types);
+        PluginTooltipIndex index = new PluginTooltipIndex();
+
+        // Warm the index from the datapack registries only.
+        assertEquals(Set.of(PLUGIN_A, PLUGIN_B), Set.copyOf(index.pluginIdsByExclusiveGroup(access, "groupA")));
+        assertEquals(List.of(TYPE_BARREL), index.pluginTypeIdsByTag(access, TAG_RAPID));
+
+        // Java API registration: a cached-empty group must now contain the new plugin.
+        String javaGroup = uniqueGroup("index_java");
+        ResourceLocation javaPluginId = uniqueId("index_java_plugin");
+        assertTrue(index.pluginIdsByExclusiveGroup(access, javaGroup).isEmpty(),
+                "the group is absent before registration and that empty result is indexed");
+        RegistrationHandle javaHandle = PluginRegistry.registerPlugin(javaPluginId, pluginDef(javaGroup));
+        try {
+            assertEquals(List.of(javaPluginId), index.pluginIdsByExclusiveGroup(access, javaGroup),
+                    "the reverse index must rebuild after Java API registration without a registry swap");
+        } finally {
+            assertTrue(javaHandle.unregister());
+        }
+        assertTrue(index.pluginIdsByExclusiveGroup(access, javaGroup).isEmpty(),
+                "the reverse index must drop the plugin after Java API unregistration");
+        assertEquals(Set.of(PLUGIN_A, PLUGIN_B), Set.copyOf(index.pluginIdsByExclusiveGroup(access, "groupA")),
+                "datapack entries remain indexed across generation-only changes");
+        assertEquals(List.of(TYPE_BARREL), index.pluginTypeIdsByTag(access, TAG_RAPID));
+
+        // Provider registration, refresh and unregistration change only the generation.
+        String providerGroup = uniqueGroup("index_provider");
+        String refreshedGroup = uniqueGroup("index_refreshed");
+        ResourceLocation providerPluginId = uniqueId("index_provider_plugin");
+        AtomicReference<Map<ResourceLocation, PluginDefinition>> source = new AtomicReference<>(
+                Map.of(providerPluginId, pluginDef(providerGroup)));
+        RegistrationHandle providerHandle = PluginRegistry.registerPluginDefinitionProvider(source::get);
+        try {
+            assertEquals(List.of(providerPluginId), index.pluginIdsByExclusiveGroup(access, providerGroup),
+                    "the reverse index must include provider definitions");
+            source.set(Map.of(providerPluginId, pluginDef(refreshedGroup)));
+            assertTrue(providerHandle.refresh());
+            assertTrue(index.pluginIdsByExclusiveGroup(access, providerGroup).isEmpty(),
+                    "the stale provider group must disappear after refresh");
+            assertEquals(List.of(providerPluginId), index.pluginIdsByExclusiveGroup(access, refreshedGroup),
+                    "the refreshed provider group must be indexed after refresh");
+        } finally {
+            assertTrue(providerHandle.unregister());
+        }
+        assertTrue(index.pluginIdsByExclusiveGroup(access, refreshedGroup).isEmpty(),
+                "the reverse index must drop the provider after unregistration");
+    }
+
+    // ------------------------------------------------------------------
     // Helpers
     // ------------------------------------------------------------------
+
+    private static ResourceLocation uniqueId(String discriminator) {
+        return ResourceLocation.parse("m:" + discriminator + "_" + UUID.randomUUID());
+    }
+
+    private static String uniqueGroup(String discriminator) {
+        return "group_" + discriminator + "_" + UUID.randomUUID();
+    }
 
     private static void assertFalse(boolean value, String msg) {
         org.junit.jupiter.api.Assertions.assertFalse(value, msg);

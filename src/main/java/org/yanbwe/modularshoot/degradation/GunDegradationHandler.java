@@ -25,7 +25,7 @@ import org.yanbwe.modularshoot.util.GunRecognition;
 /**
  * Handles graceful degradation when a gun's {@code gunId} points to a
  * definition that no longer exists in the {@code modularshoot:guns}
- * registry (设计文档 §枪械 gunId 失效降级).
+ * registry.
  *
  * <p>When a datapack is removed or a gun definition is deleted, gun stacks
  * that still reference the old id must not crash, must not fire, and must
@@ -97,8 +97,8 @@ public final class GunDegradationHandler {
      * missing.
      *
      * <p>The name is a grey {@code "未知枪械 (<path>)"} (localised via the
-     * {@code modularshoot.tooltip.unknown_gun} key, English: "Unknown gun
-     * (<path>)") where {@code <path>} is the path portion of the gunId (e.g.
+     * {@code modularshoot.tooltip.unknown_gun} key, English:
+     * {@code "Unknown gun (<path>)"}) where {@code <path>} is the path portion of the gunId (e.g.
      * for {@code somemod:heavy_rifle} the path is {@code heavy_rifle}).
      * When the stack carries no gunId at all, the placeholder
      * {@code "unknown"} is used.</p>
@@ -122,7 +122,7 @@ public final class GunDegradationHandler {
      * {@code WARN} (at most once per player per minute, keyed by the
      * player's UUID) and returns {@code true}. The caller is expected to
      * abort the shot immediately without spawning a bullet, playing a
-     * sound, or firing events (设计文档 §射击静默失败).</p>
+     * sound, or firing events.</p>
      *
      * @param player         the player attempting to shoot; must not be {@code null}
      * @param stack          the gun item stack being fired; must not be {@code null}
@@ -144,7 +144,7 @@ public final class GunDegradationHandler {
 
     /**
      * Checks whether a shot must be silently cancelled, reusing a gun
-     * definition the caller already resolved (设计文档 §射击路径单次解析与复用).
+     * definition the caller already resolved.
      *
      * <p>Equivalent degradation decision to
      * {@link #shouldSilenceShoot(Player, ItemStack, RegistryAccess)} with the
@@ -188,7 +188,7 @@ public final class GunDegradationHandler {
      * Reads the gun definition id bound to a gun stack's {@code gun_data}
      * component, or {@code null} when the stack carries no {@code gun_data}.
      * Mirrors {@code ModularShootAPI#getGunId} without depending on the public
-     * facade (阶段 6.1 单向化).
+     * facade.
      *
      * @param stack the stack to inspect; must not be {@code null}
      * @return the gun definition id, or {@code null} when there is no
@@ -205,8 +205,7 @@ public final class GunDegradationHandler {
      *
      * <p>The rate limiter allows at most one warning per player per minute
      * bucket, keyed by the player's UUID string. This prevents log spam
-     * when a player repeatedly left-clicks with a degraded gun
-     * (设计文档 §每玩家每分钟最多一次).</p>
+     * when a player repeatedly left-clicks with a degraded gun.</p>
      *
      * @param player the player whose shot was cancelled
      * @param gunId  the missing gun definition id, or {@code null} when
@@ -229,7 +228,7 @@ public final class GunDegradationHandler {
     /**
      * 移除该玩家的节流表条目（仿 GunSyncService/BulletSyncService 的登出
      * 清理模式）：{@link #LAST_WARN_BUCKETS} 是 ConcurrentHashMap 只增不删，
-     * 玩家登出后条目会永久滞留 → 内存增长（稳健性修复）。只移除本类的
+     * 玩家登出后条目会永久滞留 → 内存增长。只移除本类的
      * WARN 节流键，不触碰任何其他状态。
      *
      * @param event the logout event

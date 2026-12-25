@@ -16,8 +16,7 @@ import org.yanbwe.modularshoot.bullet.BulletRecord;
 
 /**
  * {@code /modularshoot bullets} subcommand: reports the count and brief
- * status of all active bullets in the executor's current dimension
- * (设计文档 §调试命令).
+ * status of all active bullets in the executor's current dimension.
  *
  * <p>Delegates to {@link BulletManager#get} to obtain the per-dimension
  * manager and {@link BulletManager#getAllBullets()} for a point-in-time

@@ -1,6 +1,9 @@
 package org.yanbwe.modularshoot.bullet;
 
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Objects;
+import java.util.UUID;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashSet;
@@ -15,19 +18,21 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
+import org.yanbwe.modularshoot.extension.RateLimitedLogger;
+import org.yanbwe.modularshoot.config.ModularShootCommonConfig;
 import org.yanbwe.modularshoot.ModularShoot;
 import org.yanbwe.modularshoot.client.render.BulletRenderManager;
 import org.yanbwe.modularshoot.trait.RemoveReason;
 
 /**
- * Per-dimension manager for all active bullets (设计文档 §子弹管理器).
+ * Per-dimension manager for all active bullets.
  *
  * <p>Bullets are lightweight data records ({@link BulletRecord}) rather than
  * Minecraft entities, so the framework can sustain thousands of in-flight
  * bullets without entity creation/destruction overhead. Each dimension
  * ({@link Level}) owns exactly one {@code BulletManager} instance, obtained via
  * {@link #get(Level)}. Bullets never cross dimensions: a bullet registered to a
- * dimension lives its entire lifetime there (设计文档 §维度边界).</p>
+ * dimension lives its entire lifetime there.</p>
  *
  * <h2>Per-dimension instance storage</h2>
  * <p>Instances are kept in a {@link WeakHashMap} keyed by {@link Level} so that
@@ -48,9 +53,9 @@ import org.yanbwe.modularshoot.trait.RemoveReason;
  * {@code BulletTickHandler} maintains a per-tick, per-chunk entity
  * candidate cache (query box + candidate list) and every bullet in a chunk
  * shares one {@code Level.getEntitiesOfClass} query whose box contains its
- * step search box (设计文档 §空间分区).</p>
+ * step search box.</p>
  *
- * <p>As of 阶段 2 / 任务 2.1 the manager additionally keeps a per-chunk
+ * <p>The manager additionally keeps a per-chunk
  * spatial index ({@code long chunk-key → Set<BulletRecord>}, see
  * {@link ChunkPos#asLong(int, int)}) so the network sync path
  * ({@link org.yanbwe.modularshoot.network.BulletSyncService}) can query
@@ -61,12 +66,11 @@ import org.yanbwe.modularshoot.trait.RemoveReason;
  * {@link BulletRecord#setPosition}) and as bullets are removed (see
  * {@link #removeBullet}).
  *
- * <p><b>Known cleanup (阶段 6):</b> {@code BulletManager} (common) currently
+ * <p><b>Layer note:</b> {@code BulletManager} (common) currently
  * imports {@link org.yanbwe.modularshoot.client.render.BulletRenderManager}
  * (client) to resolve the client-side render manager in
- * {@link #getClientLevel(Level)}. This predates the common&rarr;client
- * separation drive and is recorded here as a known follow-up item — it is not
- * migrated in this change to avoid scope creep. No logic changes are implied.</p>
+ * {@link #getClientLevel(Level)}. This is a known layering limitation of the
+ * current implementation.</p>
  *
  * <p><b>Concurrency:</b> every index mutation ({@link #addBullet},
  * {@link #removeBullet}, cross-chunk re-bucketing via the position listener)
@@ -81,12 +85,21 @@ import org.yanbwe.modularshoot.trait.RemoveReason;
  * never reused. Reuse is avoided so that clients never match a new bullet's
  * spawn packet to a stale destroy packet by id. When the counter approaches
  * {@link Integer#MAX_VALUE} a {@code WARN} is logged and the counter wraps back
- * to 1 (设计文档 §子弹 ID 策略).</p>
+ * to 1.</p>
  */
 public final class BulletManager {
 
     /** Per-dimension instance registry; weak keys allow unload GC, synchronized for get-or-create. */
     private static final Map<Level, BulletManager> MANAGERS =
+            Collections.synchronizedMap(new WeakHashMap<>());
+
+    /**
+     * Every live manager, including the headless ones constructed directly by
+     * tests. Weak keys: a manager disappears together with its {@link Level}
+     * (or with the test that created it), so the per-owner budget never keeps
+     * a world alive and never needs an explicit shutdown hook.
+     */
+    private static final Map<BulletManager, Boolean> ALL_MANAGERS =
             Collections.synchronizedMap(new WeakHashMap<>());
 
     /** When the id counter reaches this value a warning is logged and it wraps back to 1. */
@@ -96,23 +109,42 @@ public final class BulletManager {
     private final Map<Integer, BulletRecord> bulletsById = new ConcurrentHashMap<>();
 
     /**
-     * Per-chunk spatial index of active bullets: a bullet is present in the
-     * bucket of the chunk containing its current position. Buckets are keyed by
-     * the packed chunk-coordinate long ({@link ChunkPos#asLong(int, int)}) so
-     * the per-tick range query never allocates a {@link ChunkPos} per candidate
-     * bucket (阶段 2 / 任务 2.1). Kept consistent by {@link #addBullet},
-     * {@link #removeBullet} and the position-change listener attached to each
-     * registered {@link BulletRecord}.
-     *
-     * <p><b>Concurrency:</b> every index mutation ({@link #addBullet},
-     * {@link #removeBullet}, cross-chunk re-bucketing) happens on the server's
-     * main thread, so the {@code ConcurrentHashMap} + concurrent inner sets are
-     * primarily there to make the per-tick <em>read</em> pass (which only
-     * iterates the live index and never mutates it) weakly consistent rather
-     * than to support concurrent writers.</p>
+     * Coarse grid cell size in blocks for the per-dimension spatial index.
      */
-    private final Map<Long, Set<BulletRecord>> bulletsByChunk =
+    static final int GRID_CELL_SIZE = 64;
+
+    /**
+     * Maximum number of grid cells a single range query walks before falling
+     * back to iterating the non-empty cells directly (guards huge radii).
+     */
+    private static final long MAX_CELL_SCAN = 4096L;
+
+    /**
+     * Per-dimension coarse grid of active bullets: a bullet is present in the
+     * bucket of the 64×64 block cell containing its current position. Buckets
+     * are keyed by a packed (cellX, cellZ) long. Kept consistent by
+     * {@link #addBullet}, {@link #removeBullet} and the position-change listener
+     * attached to each registered {@link BulletRecord}.
+     *
+     * <p>A range query only visits non-empty cells intersecting the requested
+     * square instead of the fixed {@code (2r+1)^2} chunk-bucket window.</p>
+     *
+     * <p><b>Concurrency:</b> every index mutation happens on the server's main
+     * thread; the concurrent maps keep the per-tick read-only sync pass weakly
+     * consistent.</p>
+     */
+    private final Map<Long, Set<BulletRecord>> bulletsByCell =
             new ConcurrentHashMap<>();
+
+    /**
+     * Active bullets per owner UUID in this dimension, maintained incrementally
+     * on add/remove. The per-player budget itself is shared across every
+     * dimension: see {@link #totalOwnedBullets(UUID)}. Entries are dropped when
+     * the last bullet of that owner in this dimension is removed and when the
+     * owner logs out (their in-flight bullets are evicted, see
+     * {@link #evictBulletsOwnedBy(UUID)}).
+     */
+    private final Map<UUID, Integer> bulletCountByOwner = new ConcurrentHashMap<>();
 
     /** Monotonic per-dimension id counter; starts at 1, guarded by synchronization in {@link #nextBulletId}. */
     private int nextId = 1;
@@ -126,11 +158,33 @@ public final class BulletManager {
      */
     BulletManager(ResourceKey<Level> dimensionKey) {
         this.dimensionKey = dimensionKey;
+        ALL_MANAGERS.put(this, Boolean.TRUE);
+    }
+
+    /**
+     * Returns the number of active bullets owned by {@code owner} across every
+     * live dimension. The per-player budget is global: a player may hold at
+     * most the configured limit in total, no matter how many dimensions the
+     * bullets are spread over.
+     */
+    private static int totalOwnedBullets(UUID owner) {
+        int total = 0;
+        for (BulletManager manager : snapshotManagers()) {
+            total += manager.bulletCountByOwner.getOrDefault(owner, 0);
+        }
+        return total;
+    }
+
+    /** Snapshot of every live manager; weak keys are resolved under the map lock. */
+    private static List<BulletManager> snapshotManagers() {
+        synchronized (ALL_MANAGERS) {
+            return new ArrayList<>(ALL_MANAGERS.keySet());
+        }
     }
 
     /**
      * Returns the {@code BulletManager} for the given dimension, creating it on
-     * first access (设计文档 §BulletManager.get).
+     * first access.
      *
      * <p>Thread-safe: the get-or-create compound operation is guarded by the
      * synchronized per-dimension map.</p>
@@ -177,8 +231,7 @@ public final class BulletManager {
 
     /**
      * Returns the client-side {@link BulletRenderManager} for the given
-     * dimension (设计文档 §渲染对象与渲染管理器, line 1260:
-     * "通过 {@code BulletManager.getClientLevel(Level)} 获取").
+     * dimension.
      *
      * <p>This is the client-side counterpart to {@link #get(Level)}: where
      * {@code get(level)} returns the server-side logical bullet manager
@@ -211,8 +264,7 @@ public final class BulletManager {
     /**
      * Allocates the next bullet id for this dimension. Ids start at 1 and
      * increase monotonically; when the counter nears
-     * {@link Integer#MAX_VALUE} a {@code WARN} is logged and it wraps to 1
-     * (设计文档 §子弹 ID 策略).
+     * {@link Integer#MAX_VALUE} a {@code WARN} is logged and it wraps to 1.
      *
      * <p>The wrap has an extremely small chance of colliding with a still-live
      * bullet id; the design accepts this because the only consequence is a
@@ -234,38 +286,69 @@ public final class BulletManager {
     }
 
     /**
-     * Registers a bullet with this dimension's manager (设计文档 §空间分区).
+     * Registers a bullet with this dimension's manager.
      *
      * <p>The bullet must already carry a unique id assigned via
      * {@link #nextBulletId()} (or equivalent).</p>
      *
-     * <p>Registers the bullet in both the id index and the per-chunk spatial
-     * index, and attaches a position listener so cross-chunk movement stays
-     * indexed (阶段 2 / 任务 2.1).</p>
+     * <p><b>Budget:</b> before the bullet is added both the
+     * per-dimension active-bullet limit and — for owned bullets — the
+     * per-player limit are checked against
+     * {@link ModularShootCommonConfig}. The per-player limit is a global
+     * budget: the owner's bullets in every live dimension are summed, so
+     * spreading bullets over several dimensions cannot exceed the limit.
+     * Over-limit bullets are rejected (the method returns {@code false}) with
+     * a rate-limited WARN; already active bullets and damage they dealt are
+     * never touched.</p>
      *
      * @param bullet the bullet record to register
+     * @return {@code true} when the bullet was registered; {@code false} when
+     *         the active-bullet budget rejected it
      */
-    public void addBullet(BulletRecord bullet) {
+    public boolean addBullet(BulletRecord bullet) {
+        Objects.requireNonNull(bullet, "bullet");
+        int dimensionLimit = ModularShootCommonConfig.getBulletLimitPerDimension();
+        int dimensionCount = bulletsById.size();
+        if (dimensionCount >= dimensionLimit) {
+            RateLimitedLogger.warn("bullet_budget:dimension:" + dimensionKey.location(),
+                    "Bullet rejected: dimension " + dimensionKey.location()
+                            + " reached its active-bullet limit of " + dimensionLimit, null);
+            return false;
+        }
+        UUID owner = bullet.getShooter();
+        if (owner != null) {
+            int playerLimit = ModularShootCommonConfig.getBulletLimitPerPlayer();
+            int ownerCount = totalOwnedBullets(owner);
+            if (ownerCount >= playerLimit) {
+                RateLimitedLogger.warn("bullet_budget:player:" + owner,
+                        "Bullet rejected: player " + owner + " reached the active-bullet limit of "
+                                + playerLimit + " across all dimensions (attempted in "
+                                + dimensionKey.location() + ")", null);
+                return false;
+            }
+        }
         bulletsById.put(bullet.getBulletId(), bullet);
+        if (owner != null) {
+            bulletCountByOwner.merge(owner, 1, Integer::sum);
+        }
         // Attach this manager as the spatial-index listener so any later
-        // setPosition (tick advance or a trait hook) keeps the chunk buckets
+        // setPosition (tick advance or a trait hook) keeps the grid buckets
         // consistent, then index the bullet at its initial position.
         bullet.setPositionListener(this::onBulletPositionChanged);
-        addToSpatialIndex(bullet, chunkKeyOf(bullet.getPosition()));
+        addToSpatialIndex(bullet, cellKeyOf(bullet.getPosition()));
+        return true;
     }
 
     /**
      * Removes a bullet from this manager by id. The trait
      * {@code ON_REMOVE} hook is fired before the bullet is fully evicted so
-     * that callbacks observe a valid record with its snapshot intact
-     * (设计文档 §onRemove — 在移除前触发).
+     * that callbacks observe a valid record with its snapshot intact.
      *
      * <p>The bullet is first atomically detached from the id index (which
      * guarantees the hook fires exactly once even under concurrent
      * removal), then the {@code ON_REMOVE} callbacks run. The
      * {@code ON_EXPIRE} hook — when applicable — is fired by the caller
-     * before invoking this method (设计文档 §onExpire 与 onRemove 的触发
-     * 关系).</p>
+     * before invoking this method.</p>
      *
      * @param bulletId id of the bullet to remove
      * @param reason   why the bullet is being removed; passed to the
@@ -280,14 +363,75 @@ public final class BulletManager {
         // firing ON_REMOVE hooks: a hook may mutate the bullet's position, and
         // we must not re-index an already-removed record.
         bullet.setPositionListener(null);
-        removeFromSpatialIndex(bullet, chunkKeyOf(bullet.getPosition()));
+        removeFromSpatialIndex(bullet, cellKeyOf(bullet.getPosition()));
+        UUID owner = bullet.getShooter();
+        if (owner != null) {
+            bulletCountByOwner.computeIfPresent(owner, (k, v) -> v <= 1 ? null : v - 1);
+        }
         BulletHookInvoker.fireOnRemove(bullet, reason);
     }
 
     /**
+     * Returns the number of active bullets currently owned by the given player
+     * UUID across every live dimension (the per-player budget is global).
+     *
+     * @param owner the shooter UUID
+     * @return the active owned-bullet count across all dimensions (0 when none)
+     */
+    public int getActiveBulletCount(UUID owner) {
+        Objects.requireNonNull(owner, "owner");
+        return totalOwnedBullets(owner);
+    }
+
+    /**
+     * Returns the total number of active bullets in this dimension.
+     *
+     * @return the active bullet count
+     */
+    public int getActiveBulletCount() {
+        return bulletsById.size();
+    }
+
+    /**
+     * Evicts every active bullet owned by the given player from this manager
+     * (used on logout so the per-owner budget accounting is reclaimed).
+     *
+     * @param owner the owner UUID
+     * @return the number of bullets removed
+     */
+    public int evictBulletsOwnedBy(UUID owner) {
+        Objects.requireNonNull(owner, "owner");
+        int removed = 0;
+        for (BulletRecord bullet : getAllBullets()) {
+            if (owner.equals(bullet.getShooter()) && bulletsById.containsKey(bullet.getBulletId())) {
+                removeBullet(bullet.getBulletId(), RemoveReason.MANUAL);
+                removed++;
+            }
+        }
+        bulletCountByOwner.remove(owner);
+        return removed;
+    }
+
+    /**
+     * Evicts the given player's active bullets across every live manager
+     * (every loaded dimension) and releases their per-owner budget accounting
+     * (called on logout).
+     *
+     * @param owner the owner UUID
+     * @return the number of bullets removed
+     */
+    public static int evictBulletsOwnedByEverywhere(UUID owner) {
+        Objects.requireNonNull(owner, "owner");
+        int removed = 0;
+        for (BulletManager manager : snapshotManagers()) {
+            removed += manager.evictBulletsOwnedBy(owner);
+        }
+        return removed;
+    }
+
+    /**
      * Evicts every bullet currently tracked by this manager, firing the
-     * {@code ON_REMOVE} hook for each with the supplied reason
-     * (设计文档 §维度卸载移除).
+     * {@code ON_REMOVE} hook for each with the supplied reason.
      *
      * <p>Used primarily on dimension unload (with
      * {@link RemoveReason#DIMENSION_UNLOAD}) to ensure every bullet's
@@ -314,14 +458,13 @@ public final class BulletManager {
 
     /**
      * Removes every bullet currently tracked by this manager, firing the
-     * {@code ON_REMOVE} hook for each with {@link RemoveReason#MANUAL}
-     * (设计文档 §MANUAL 原因 — 管理员命令、清理 API).
+     * {@code ON_REMOVE} hook for each with {@link RemoveReason#MANUAL}.
      *
      * <p>This is the public batch-cleanup API intended for administrative
      * commands and scripted clear-all operations. It delegates to
      * {@link #evictAll(RemoveReason)} with {@code MANUAL} so that every
      * bullet's {@code ON_REMOVE} cleanup callbacks run before eviction,
-     * preventing resource leaks in listeners (S5).</p>
+     * preventing resource leaks in listeners.</p>
      *
      * <p>This reason is never produced by the normal flight simulation path;
      * it is reserved for explicit API or command-driven removal.</p>
@@ -362,7 +505,7 @@ public final class BulletManager {
 
     /**
      * Returns a point-in-time unmodifiable snapshot of all active bullets in
-     * this dimension (设计文档 §getAllBullets).
+     * this dimension.
      *
      * <p>A defensive copy is taken so callers may iterate safely even while the
      * tick loop mutates the underlying set.</p>
@@ -373,7 +516,7 @@ public final class BulletManager {
         return Collections.unmodifiableList(new ArrayList<>(bulletsById.values()));
     }
 
-    // --- Spatial index (阶段 2 / 任务 2.1) --------------------------------
+    // --- Spatial index --------------------------------
 
     /**
      * Returns every active bullet whose current position lies within the given
@@ -381,51 +524,84 @@ public final class BulletManager {
      * horizontal plane — {@code max(|dx|, |dz|)} — matching the square shape of
      * a player's chunk tracking view (the same metric
      * {@link org.yanbwe.modularshoot.network.BulletSyncService} uses to cull
-     * per player). The vertical axis is intentionally excluded, matching the
-     * sync service's convention.
+     * per player). The vertical axis is intentionally excluded.
      *
-     * <p>The query scans only the chunk buckets that could intersect the radius
-     * (rather than every active bullet), then filters each candidate by the
-     * exact Chebyshev distance. The result is a point-in-time, weakly-consistent
-     * snapshot safe for the per-tick read-only sync pass.
-     *
-     * <p>Buckets are addressed by packed chunk long keys
-     * ({@link ChunkPos#asLong(int, int)}) computed inline, so this per-tick,
-     * per-player hot path allocates no {@link ChunkPos} objects for candidate
-     * buckets (阶段 2 / 任务 2.1 optimised range query).
+     * <p>The query walks the coarse 64-block grid cells that
+     * intersect the requested square and skips empty cells; it no longer scans
+     * a fixed {@code (2r+1)^2} chunk window. Candidates are filtered by exact
+     * Chebyshev distance and the result is stably ordered by bullet id so
+     * packet composition is deterministic.</p>
      *
      * @param center the query center, typically the player's position
      * @param radius the cull radius in blocks (Chebyshev, horizontal)
-     * @return an unmodifiable collection of bullets within the radius
+     * @return an unmodifiable, bullet-id-ordered list of bullets within the radius
      */
-    public Collection<BulletRecord> getActiveBulletsInRange(Vec3 center, double radius) {
-        int centerChunkX = SectionPos.blockToSectionCoord(center.x);
-        int centerChunkZ = SectionPos.blockToSectionCoord(center.z);
-        // Floor the radius to chunks and widen by one guaranteed margin so the
-        // scan always covers the boundary chunk; exact Chebyshev filtering
-        // below discards any extra candidates.
-        int chunkRadius = (int) Math.floor(radius / 16.0) + 2;
-        Set<BulletRecord> result = new LinkedHashSet<>();
-        for (int dx = -chunkRadius; dx <= chunkRadius; dx++) {
-            for (int dz = -chunkRadius; dz <= chunkRadius; dz++) {
-                Set<BulletRecord> bucket = bulletsByChunk.get(
-                        ChunkPos.asLong(centerChunkX + dx, centerChunkZ + dz));
-                if (bucket == null) {
-                    continue;
-                }
+    public List<BulletRecord> getActiveBulletsInRange(Vec3 center, double radius) {
+        if (Double.isNaN(radius) || radius < 0.0) {
+            return List.of();
+        }
+        // Collect only the ids of bullets that pass the exact distance test.
+        // Sorting primitive ints and resolving the records through bulletsById
+        // afterwards is several times cheaper than sorting BulletRecord
+        // references with a comparator on this per-tick, per-player hot path.
+        int[] hitIds = new int[32];
+        int hitCount = 0;
+        int minCellX = cellCoord(center.x - radius);
+        int maxCellX = cellCoord(center.x + radius);
+        int minCellZ = cellCoord(center.z - radius);
+        int maxCellZ = cellCoord(center.z + radius);
+        long spanX = (long) maxCellX - (long) minCellX + 1L;
+        long spanZ = (long) maxCellZ - (long) minCellZ + 1L;
+        boolean scanAllNonEmpty = radius == Double.POSITIVE_INFINITY
+                || spanX <= 0L || spanZ <= 0L
+                || spanX > Integer.MAX_VALUE || spanZ > Integer.MAX_VALUE
+                || spanX * spanZ > MAX_CELL_SCAN;
+        if (scanAllNonEmpty) {
+            for (Set<BulletRecord> bucket : bulletsByCell.values()) {
                 for (BulletRecord bullet : bucket) {
                     if (isWithinChebyshevRadius(bullet.getPosition(), center, radius)) {
-                        result.add(bullet);
+                        if (hitCount == hitIds.length) {
+                            hitIds = Arrays.copyOf(hitIds, hitIds.length * 2);
+                        }
+                        hitIds[hitCount++] = bullet.getBulletId();
+                    }
+                }
+            }
+        } else {
+            for (int cx = minCellX; cx <= maxCellX; cx++) {
+                for (int cz = minCellZ; cz <= maxCellZ; cz++) {
+                    Set<BulletRecord> bucket = bulletsByCell.get(cellKey(cx, cz));
+                    if (bucket == null) {
+                        continue;
+                    }
+                    for (BulletRecord bullet : bucket) {
+                        if (isWithinChebyshevRadius(bullet.getPosition(), center, radius)) {
+                            if (hitCount == hitIds.length) {
+                                hitIds = Arrays.copyOf(hitIds, hitIds.length * 2);
+                            }
+                            hitIds[hitCount++] = bullet.getBulletId();
+                        }
                     }
                 }
             }
         }
-        return Collections.unmodifiableCollection(result);
+        if (hitCount == 0) {
+            return List.of();
+        }
+        Arrays.sort(hitIds, 0, hitCount);
+        List<BulletRecord> result = new ArrayList<>(hitCount);
+        for (int i = 0; i < hitCount; i++) {
+            BulletRecord bullet = bulletsById.get(hitIds[i]);
+            if (bullet != null) {
+                result.add(bullet);
+            }
+        }
+        return Collections.unmodifiableList(result);
     }
 
     /**
      * Position-change callback attached to each registered {@link BulletRecord}.
-     * When a bullet crosses a chunk boundary its bucket is updated so the
+     * When a bullet crosses a grid-cell boundary its bucket is updated so the
      * spatial index stays consistent regardless of which caller moved it.
      *
      * @param bullet the bullet whose position changed
@@ -433,40 +609,43 @@ public final class BulletManager {
      * @param newPos the new position
      */
     private void onBulletPositionChanged(BulletRecord bullet, Vec3 oldPos, Vec3 newPos) {
-        long oldKey = chunkKeyOf(oldPos);
-        long newKey = chunkKeyOf(newPos);
+        long oldKey = cellKeyOf(oldPos);
+        long newKey = cellKeyOf(newPos);
         if (oldKey != newKey) {
             removeFromSpatialIndex(bullet, oldKey);
             addToSpatialIndex(bullet, newKey);
         }
     }
 
-    /** Inserts a bullet into the bucket for the given chunk key. */
-    private void addToSpatialIndex(BulletRecord bullet, long chunkKey) {
-        bulletsByChunk.computeIfAbsent(chunkKey, k -> ConcurrentHashMap.newKeySet()).add(bullet);
+    /** Inserts a bullet into the bucket for the given grid cell key. */
+    private void addToSpatialIndex(BulletRecord bullet, long cellKey) {
+        bulletsByCell.computeIfAbsent(cellKey, k -> ConcurrentHashMap.newKeySet()).add(bullet);
     }
 
-    /** Evicts a bullet from the bucket for the given chunk key, pruning empty buckets. */
-    private void removeFromSpatialIndex(BulletRecord bullet, long chunkKey) {
-        Set<BulletRecord> bucket = bulletsByChunk.get(chunkKey);
+    /** Evicts a bullet from the bucket for the given grid cell key, pruning empty buckets. */
+    private void removeFromSpatialIndex(BulletRecord bullet, long cellKey) {
+        Set<BulletRecord> bucket = bulletsByCell.get(cellKey);
         if (bucket != null) {
             bucket.remove(bullet);
             if (bucket.isEmpty()) {
-                bulletsByChunk.remove(chunkKey, bucket);
+                bulletsByCell.remove(cellKey, bucket);
             }
         }
     }
 
-    /**
-     * Packed chunk-coordinate long key for a world position (same conversion
-     * as the tick handler): {@link ChunkPos#asLong(int, int)} of the section
-     * coordinates of the x/z components. The long is used as the internal
-     * bucket key instead of allocating a {@link ChunkPos} per access.
-     */
-    private static long chunkKeyOf(Vec3 pos) {
-        return ChunkPos.asLong(
-                SectionPos.blockToSectionCoord(pos.x),
-                SectionPos.blockToSectionCoord(pos.z));
+    /** Grid cell coordinate (block coordinate floor-divided by the cell size). */
+    private static int cellCoord(double blockCoord) {
+        return (int) Math.floorDiv((long) Math.floor(blockCoord), (long) GRID_CELL_SIZE);
+    }
+
+    /** Packs a grid cell coordinate pair into a long key. */
+    private static long cellKey(int cellX, int cellZ) {
+        return ((long) cellX << 32) ^ (cellZ & 0xFFFFFFFFL);
+    }
+
+    /** Packed grid cell key for a world position. */
+    private static long cellKeyOf(Vec3 pos) {
+        return cellKey(cellCoord(pos.x), cellCoord(pos.z));
     }
 
     /** Chebyshev horizontal-distance test matching the sync service's culling metric. */
@@ -479,13 +658,28 @@ public final class BulletManager {
     // --- Test support (package-private) ---------------------------------
 
     /**
-     * Package-private read-only view of the per-chunk spatial index (packed
-     * chunk key → bullet bucket). Exposed only so the headless unit tests can
+     * Package-private read-only view of the coarse-grid spatial index (packed
+     * cell key → bullet bucket). Exposed only so the headless unit tests can
      * verify the index invariant "each live bullet appears in exactly one
      * bucket" directly against the internal structure.
      */
     Map<Long, Set<BulletRecord>> getSpatialIndex() {
-        return Collections.unmodifiableMap(bulletsByChunk);
+        return Collections.unmodifiableMap(bulletsByCell);
+    }
+
+    /** Package-private: packed grid cell key for tests. */
+    static long cellKeyForTests(double x, double z) {
+        return cellKeyOf(new Vec3(x, 0.0, z));
+    }
+
+    /** Package-private: per-owner counter map of this dimension for tests. */
+    Map<UUID, Integer> getOwnerCountsForTests() {
+        return Collections.unmodifiableMap(bulletCountByOwner);
+    }
+
+    /** Package-private: number of live managers tracked for the global owner budget (tests). */
+    static int liveManagerCountForTests() {
+        return snapshotManagers().size();
     }
 
 }

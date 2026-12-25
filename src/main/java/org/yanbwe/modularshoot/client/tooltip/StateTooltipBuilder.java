@@ -17,7 +17,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import org.jetbrains.annotations.Nullable;
-import org.yanbwe.modularshoot.ModularShootAPI;
+import org.yanbwe.modularshoot.api.ModularShootAPI;
 import org.yanbwe.modularshoot.client.ClientGunDataStore;
 import org.yanbwe.modularshoot.component.GunData;
 import org.yanbwe.modularshoot.degradation.StateDegradationHandler;
@@ -26,11 +26,12 @@ import org.yanbwe.modularshoot.state.GunState;
 import org.yanbwe.modularshoot.state.PlayerState;
 import org.yanbwe.modularshoot.state.StateDefinition;
 import org.yanbwe.modularshoot.state.StateDisplay;
+import org.yanbwe.modularshoot.state.StateRegistry;
 import org.yanbwe.modularshoot.state.StateDomain;
 import org.yanbwe.modularshoot.state.StateValueType;
 
 /**
- * Builds the state-bar section of a gun's tooltip (设计文档 §tooltip 集成).
+ * Builds the state-bar section of a gun's tooltip.
  *
  * <p>Collects all registered states applicable to a gun tooltip — per-gun
  * states from the gun stack and per-player states from the viewing player
@@ -39,7 +40,7 @@ import org.yanbwe.modularshoot.state.StateValueType;
  * {@code display.priority} (descending) then by state id (ascending), and
  * renders each as a coloured {@link Component} line.</p>
  *
- * <p>This is the M5 minimal-viable state bar. Attribute, trait, and plugin
+ * <p>This is the minimal state bar. Attribute, trait, and plugin
  * tooltip bars are handled by separate builders in later milestones.</p>
  *
  * @see TooltipBuilder
@@ -51,7 +52,7 @@ public final class StateTooltipBuilder {
     /**
      * Bounded short-term cache for the state-bar build result.
      *
-     * <p><b>Layering with {@link TooltipBuilder} (审查 Low):</b>
+     * <p><b>Layering with {@link TooltipBuilder}:</b>
      * {@link TooltipBuilder} caches the <em>aggregate</em> of all four bars, so
      * on an aggregate hit {@code buildStateBar} is not even called (its cache
      * is not consulted). This independent state-bar cache exists for the other
@@ -80,16 +81,15 @@ public final class StateTooltipBuilder {
      *   <li>Render a grey {@code "状态:"} header followed by one line per
      *       entry.</li>
      * </ol>
-     * </p>
      *
-     * <p><b>Caching (阶段 4 / 任务 4.1):</b> the result is cached per
+     * <p><b>Caching:</b> the result is cached per
      * {@link TooltipCacheKey} so repeated frames with the same stack /
      * registry version / modifier keys / mutable-data version reuse the previous
      * build instead of re-scanning the state registry and re-reading state
      * values. Registry reloads and component/version changes invalidate via
      * the key. The heavy part lives in {@link #buildStateBarUncached}.</p>
      *
-     * <p><b>Per-player state in the key (审查 High fix):</b> the mutable-data
+     * <p><b>Per-player state in the key:</b> the mutable-data
      * version is derived by {@link TooltipVersion#mutableDataVersion}, which
      * folds the {@link ClientGunDataStore} version/state <em>and</em> the
      * viewing player's {@code PLAYER_STATE} attachment (identity-versioned,
@@ -165,23 +165,18 @@ public final class StateTooltipBuilder {
         GunState gunState = resolveGunState(gunStack, viewingPlayer, registryAccess);
         @Nullable PlayerState playerState = createPlayerStateIfHoldingGun(viewingPlayer, registryAccess);
 
-        Optional<Registry<StateDefinition>> registryOpt =
-                registryAccess.registry(ModularShootRegistries.STATES_KEY);
-        if (registryOpt.isEmpty()) {
-            return List.of();
-        }
-        Registry<StateDefinition> registry = registryOpt.get();
-
         List<StateEntry> entries = new ArrayList<>();
-        for (Map.Entry<ResourceKey<StateDefinition>, StateDefinition> regEntry : registry.entrySet()) {
-            ResourceLocation stateId = regEntry.getKey().location();
-            StateDefinition def = regEntry.getValue();
-            // Defensive degradation guard (设计文档 §状态 ID 失效降级): skip
-            // states whose definition is missing from the registry. The loop
-            // iterates the registry so this is normally redundant, but the
-            // guard documents the degradation contract explicitly and
-            // protects against future refactors that might source state ids
-            // from stored NBT keys rather than the registry.
+        // Enumerate the resolver union (datapack, Java API and snapshot providers)
+        // rather than the datapack registry alone, so every state source is shown.
+        for (ResourceLocation stateId : StateRegistry.getAllStateIds(registryAccess)) {
+            StateDefinition def = StateRegistry.getState(registryAccess, stateId).orElse(null);
+            if (def == null) {
+                continue;
+            }
+            // Defensive degradation guard: skip
+            // states whose definition cannot be resolved. The enumeration above
+            // already yields resolvable ids, so this is normally redundant, but
+            // the guard documents the degradation contract explicitly.
             if (StateDegradationHandler.isStateDefinitionMissing(stateId, registryAccess)) {
                 continue;
             }
@@ -197,8 +192,7 @@ public final class StateTooltipBuilder {
      * main-hand gun and {@link ClientGunDataStore} has received a sync
      * snapshot, the state is read from the authoritative server-pushed tag
      * via {@link GunState#of(CompoundTag, RegistryAccess)}. Otherwise the
-     * local {@code GunData} component on the stack is used as a fallback
-     * (设计文档 §GunSyncS2CPacket 客户端用途, lines 2054-2056).</p>
+     * local {@code GunData} component on the stack is used as a fallback.</p>
      *
      * @param gunStack       the gun stack being tooltip'd
      * @param viewingPlayer  the viewing player, or {@code null}
@@ -250,7 +244,7 @@ public final class StateTooltipBuilder {
      * Creates a {@link PlayerState} view only when the viewing player is
      * non-null and is holding a gun in their main hand.
      *
-     * <p>Per the design doc (§tooltip 集成), per-player states are shown
+     * <p>Per-player states are shown
      * only when the player is currently holding a gun. When the player is
      * not holding a gun (e.g. viewing a gun in a chest), per-player states
      * are not displayed.</p>
@@ -414,7 +408,7 @@ public final class StateTooltipBuilder {
      *
      * <p>Format: {@code "  <name>: <formatted-value>"} where the name is
      * coloured with {@code display.color} and the value is grey, matching
-     * the design doc layout (§默认 tooltip 布局).</p>
+     * the standard state-line layout.</p>
      *
      * @param entry the state entry to render
      * @return a {@link Component} line
@@ -468,9 +462,8 @@ public final class StateTooltipBuilder {
      *   <li>{@code string} — the raw string</li>
      *   <li>{@code uuid} — first 8 characters, or {@code "-"} when null</li>
      * </ul>
-     * </p>
      *
-     * <p><b>Defensive null handling (S18 fix).</b> The {@code double} and
+     * <p><b>Defensive null handling.</b> The {@code double} and
      * {@code float} cases null-check the boxed value before unboxing it
      * for {@link TooltipUtils#formatValue}, returning the same {@code "-"}
      * sentinel used by the {@code uuid} case. Although the current
@@ -482,7 +475,7 @@ public final class StateTooltipBuilder {
      * state source. An unchecked unbox of {@code null} would throw
      * {@link NullPointerException} and crash the entire tooltip. The guard
      * keeps the render path robust regardless of caller, matching the
-     * existing {@code uuid} null-sentinel pattern (设计文档 §防御性编程).</p>
+     * existing {@code uuid} null-sentinel pattern.</p>
      *
      * @param value the raw value (may be {@code null} for UUID, DOUBLE, or
      *              FLOAT; rendered as {@code "-"} in those cases)

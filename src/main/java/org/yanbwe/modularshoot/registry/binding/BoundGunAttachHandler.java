@@ -12,7 +12,7 @@ import org.yanbwe.modularshoot.registry.gun.GunRegistry;
 
 /**
  * Server-side tick channel that lazily attaches {@code gun_data} to bound
- * guns in players' inventories (设计规格 物品绑定系统 §5.3).
+ * guns in players' inventories.
  *
  * <p>Bound guns &mdash; items whose id is mapped to a gun via the
  * {@code modularshoot:gun_items} binding table &mdash; enter the world
@@ -27,14 +27,14 @@ import org.yanbwe.modularshoot.registry.gun.GunRegistry;
  *
  * <p><b>Server-only.</b> A {@code level.isClientSide()} guard ensures the
  * handler runs exclusively on the authoritative server; the client has no
- * attachment path of its own (设计规格 物品绑定系统 §5.3) — it always receives
+ * attachment path of its own — it always receives
  * the component via item sync.</p>
  *
  * <p><b>Cost.</b> Attachment is one-shot and idempotent: after the first
  * tick each stack carries {@code gun_data} and {@code ensureGunData} returns
  * immediately, so the per-tick inventory scan is a cheap {@code has}-check
  * per slot rather than a repeated binding-table lookup. The 36+1-slot scan
- * per player per tick is negligible at binding-table sizes (设计规格 §3.3).</p>
+ * per player per tick is negligible at binding-table sizes.</p>
  *
  * <h2>Relationship with {@link org.yanbwe.modularshoot.state.GunSyncTickHandler}</h2>
  * <p>Both handlers listen to {@link LevelTickEvent.Post} on the game bus but
@@ -43,7 +43,7 @@ import org.yanbwe.modularshoot.registry.gun.GunRegistry;
  * {@code gun_data}, while this handler <em>attaches</em> the component to
  * bound guns that lack it. They never conflict: the sync handler skips
  * stacks without {@code gun_data} (via
- * {@link org.yanbwe.modularshoot.ModularShootAPI#isGun}), and the attach
+ * {@link org.yanbwe.modularshoot.api.ModularShootAPI#isGun}), and the attach
  * handler is idempotent, leaving already-attached stacks untouched.</p>
  *
  * @see GunRegistry#ensureGunData
@@ -59,7 +59,7 @@ public final class BoundGunAttachHandler {
      *
      * <p>On the authoritative server, attaches {@code gun_data} to every
      * online player's inventory stack that is recognized as a gun via the
-     * binding channel (设计规格 物品绑定系统 §5.3).</p>
+     * binding channel.</p>
      *
      * @param event the post-level-tick event carrying the ticking level
      */
@@ -78,7 +78,7 @@ public final class BoundGunAttachHandler {
      * Ensures {@code gun_data} is attached to every stack of a player's
      * inventory (main grid + off-hand). Armour slots are skipped: a bound
      * item converted to a gun lives in the inventory, not in an equipment
-     * slot (设计规格 §5.3 "进背包即生效").
+     * slot.
      *
      * @param player the player whose inventory to inspect
      * @param level  the ticking server level (source of the registry view)

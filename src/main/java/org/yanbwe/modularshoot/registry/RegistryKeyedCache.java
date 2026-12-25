@@ -4,6 +4,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.WeakHashMap;
+import java.util.concurrent.atomic.LongAdder;
 import java.util.function.Supplier;
 
 /**
@@ -44,6 +45,14 @@ import java.util.function.Supplier;
  * loader for a given key runs at most once; concurrent callers racing on the
  * same miss all observe the single computed result.</p>
  *
+ * <p>Each cache instance counts keyed lookups: a key already present in the
+ * per-token map is a hit, a loader invocation is a miss. The counters are
+ * cumulative for the lifetime of the instance and are exposed through
+ * {@link #stats()} so tests can verify that an entry keyed by an old
+ * definition generation is no longer hit after the generation advances.
+ * Bypassing the cache (for example when a registry is absent) is not a
+ * lookup and is not counted.</p>
+ *
  * @param <K> the immutable composite key identifying one logical result
  * @param <V> the cached result type
  */
@@ -55,9 +64,15 @@ public final class RegistryKeyedCache<K, V> {
      */
     private static final int INNER_CAPACITY = 1024;
 
+    /** Cumulative keyed-lookup statistics of one cache instance. */
+    public record Stats(long hits, long misses) {
+    }
+
     /** Weak-keyed outer map: token -> per-token cached results. */
     private final Map<Object, Map<K, V>> entries =
             Collections.synchronizedMap(new WeakHashMap<>());
+    private final LongAdder hits = new LongAdder();
+    private final LongAdder misses = new LongAdder();
 
     /**
      * Returns the cached result for the given token + key, computing and
@@ -72,7 +87,31 @@ public final class RegistryKeyedCache<K, V> {
      * @return the cached (possibly just-computed) result
      */
     public V computeIfAbsent(Object token, K key, Supplier<? extends V> loader) {
-        return tokenMap(token).computeIfAbsent(key, k -> loader.get());
+        Map<K, V> map = tokenMap(token);
+        V cached = map.get(key);
+        if (cached != null) {
+            hits.increment();
+            return cached;
+        }
+        return map.computeIfAbsent(key, k -> {
+            misses.increment();
+            return loader.get();
+        });
+    }
+
+    /**
+     * Returns a snapshot of the cumulative hit and miss counts of this cache.
+     *
+     * <p>A hit means the keyed value was already present; a miss means the
+     * loader ran to compute it. A key carrying a new definition generation is
+     * therefore a miss even though entries of the previous generation remain
+     * in the bounded per-token map, and a repeated lookup with the same new
+     * key is a hit.</p>
+     *
+     * @return an immutable hit/miss snapshot
+     */
+    public Stats stats() {
+        return new Stats(hits.sum(), misses.sum());
     }
 
     /**

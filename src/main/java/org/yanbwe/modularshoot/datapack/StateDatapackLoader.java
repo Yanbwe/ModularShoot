@@ -18,7 +18,7 @@ import org.yanbwe.modularshoot.state.StateValueCodecs;
  * validation pass: it checks that each entry's {@code domain} and
  * {@code value_type} are non-null (required fields) and that
  * {@code default_value}'s runtime type matches the declared
- * {@code value_type} (设计文档 §状态数据包 JSON).</p>
+ * {@code value_type}.</p>
  *
  * <h2>Degradation policy</h2>
  * <p>When a state fails a validation check, the entry is <strong>still
@@ -27,7 +27,7 @@ import org.yanbwe.modularshoot.state.StateValueCodecs;
  * {@link StateValidation} carrying an error marker. The actual degradation
  * handling (e.g. skipping the state at runtime, falling back to a safe
  * default) is deferred to the state read/write layer. This class only
- * <em>marks</em> the problem (设计文档 §definition-loss degradation).</p>
+ * <em>marks</em> the problem.</p>
  *
  * <p>Unlike {@link AttributeMetaDatapackLoader}, states do not bind to an
  * external vanilla registry, so there is no cross-registry resolution to

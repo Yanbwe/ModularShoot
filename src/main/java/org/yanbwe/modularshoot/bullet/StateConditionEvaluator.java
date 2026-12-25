@@ -7,8 +7,7 @@ import org.jetbrains.annotations.Nullable;
 
 /**
  * Pure-function evaluator for state-condition thresholds in visual modifier
- * composition (设计规格 §3.5 "条件操作符 (op)" + §5 错误处理行
- * "UUID 不支持条件判定", "类型不匹配降级").
+ * composition.
  *
  * <p>Independent of any registry: callers pass op + raw state value +
  * threshold; this class only decides whether the condition holds. UUID
@@ -23,7 +22,7 @@ public final class StateConditionEvaluator {
     }
 
     /**
-     * Comparison operators usable by state-condition modifiers (spec §3.5).
+     * Comparison operators usable by state-condition modifiers.
      * The {@link #symbol} is the JSON/wire token (e.g. {@code ">="}); the
      * {@link #CODEC} round-trips between the symbol string and the enum.
      */

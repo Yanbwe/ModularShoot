@@ -18,15 +18,19 @@ import net.minecraft.resources.ResourceLocation;
  * This keeps the protocol minimal and prevents the client from spoofing a
  * different gun stack.</p>
  *
- * <p><b>Design rationale (see design doc §ActionEvent):</b></p>
+ * <p><b>Design rationale:</b></p>
  * <ul>
  *   <li>The server is the sole authority — it re-checks
- *       {@link org.yanbwe.modularshoot.ModularShootAPI#isGun(ItemStack, RegistryAccess)}
+ *       {@link org.yanbwe.modularshoot.api.ModularShootAPI#isGun(ItemStack, RegistryAccess)}
  *       on the main-hand item before firing
  *       {@link org.yanbwe.modularshoot.api.event.ActionEvent}, so a hacked
  *       client cannot trigger an action event for a non-gun item.</li>
- *   <li>The packet is stateless and idempotent: a dropped packet simply
- *       means no action request that tick, with no cascading desync.</li>
+ *   <li>The client may send the packet repeatedly (held key, retries). The
+ *       server throttles per player in {@code ActionThrottle}: at most one
+ *       accepted action per tick and a minimum interval between accepted
+ *       actions (configurable, default 2 ticks). Listeners of
+ *       {@code ActionEvent} must therefore limit their own side effects; a
+ *       dropped packet simply means no action request that tick.</li>
  *   <li>Bandwidth is negligible (only the payload id header, ~4 bytes).</li>
  * </ul>
  *

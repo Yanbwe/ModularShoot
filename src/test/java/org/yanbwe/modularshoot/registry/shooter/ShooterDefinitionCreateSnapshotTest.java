@@ -10,8 +10,10 @@ import net.minecraft.core.RegistryAccess;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.damagesource.DamageType;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.BeforeAll;
 import org.yanbwe.modularshoot.bullet.BulletSnapshot;
 import org.yanbwe.modularshoot.registry.gun.BulletStyle;
+import org.yanbwe.modularshoot.support.TestRegistryAccess;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -23,12 +25,16 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * Headless pure-function tests for {@link ShooterDefinition#buildSnapshot}
  * and the {@code createSnapshot(null, …)} degradation path.
  *
- * <p>No bootstrap is needed: the tested code paths touch only plain records
- * ({@link BulletStyle}, {@link DamageType}), plain maps and
- * {@link RegistryAccess#EMPTY} — {@code createSnapshot} with a {@code null}
- * source returns early in {@code readBound} before any registry lookup.</p>
+ * <p>构造 {@link DamageType} 会初始化其静态伤害效果与声音事件注册表，因此
+ * 该测试类通过共享夹具完成一次无头 bootstrap；被测代码路径本身只触及
+ * {@link BulletStyle}、{@link DamageType}、普通映射与 {@link RegistryAccess#EMPTY}。</p>
  */
 class ShooterDefinitionCreateSnapshotTest {
+
+    @BeforeAll
+    static void bootstrapMinecraftRegistries() {
+        TestRegistryAccess.create();
+    }
 
     private static ResourceLocation id(String path) {
         return ResourceLocation.fromNamespaceAndPath("m", path);
@@ -60,7 +66,7 @@ class ShooterDefinitionCreateSnapshotTest {
 
     @Test
     void mergeBindsKeepsTemplateWhenReaderEmpty() {
-        BulletSnapshot snapshot = ShooterDefinition.buildSnapshot(
+        BulletSnapshot snapshot = ShooterRuntime.buildSnapshot(
                 templateStats(), templateTraits(), null,
                 List.of(id("c")), emptyReader(), null);
         assertEquals(1.0, snapshot.getStat(id("a")), 1e-9);
@@ -71,7 +77,7 @@ class ShooterDefinitionCreateSnapshotTest {
 
     @Test
     void mergeBindsOverridesOnPresent() {
-        BulletSnapshot snapshot = ShooterDefinition.buildSnapshot(
+        BulletSnapshot snapshot = ShooterRuntime.buildSnapshot(
                 templateStats(), templateTraits(), null,
                 List.of(id("a")), reader(Map.of(id("a"), 9.0)), null);
         assertEquals(9.0, snapshot.getStat(id("a")), 1e-9);
@@ -80,7 +86,7 @@ class ShooterDefinitionCreateSnapshotTest {
 
     @Test
     void mergeBindsIntroducesNewKey() {
-        BulletSnapshot snapshot = ShooterDefinition.buildSnapshot(
+        BulletSnapshot snapshot = ShooterRuntime.buildSnapshot(
                 templateStats(), templateTraits(), null,
                 List.of(id("x")), reader(Map.of(id("x"), 5.0)), null);
         // bind 引入模板未声明的新键也允许（与 extra_values 口径一致）
@@ -94,7 +100,7 @@ class ShooterDefinitionCreateSnapshotTest {
     @Test
     void buildSnapshotProducesSnapshot() {
         BulletStyle style = new BulletStyle(Optional.empty(), List.of());
-        BulletSnapshot snapshot = ShooterDefinition.buildSnapshot(
+        BulletSnapshot snapshot = ShooterRuntime.buildSnapshot(
                 templateStats(), templateTraits(), style,
                 List.of(id("a")), reader(Map.of(id("a"), 9.0)), null);
         // stats 合并正确（bind 覆盖模板值）
@@ -119,7 +125,7 @@ class ShooterDefinitionCreateSnapshotTest {
         ShooterDefinition def = new ShooterDefinition(
                 templateStats(), templateTraits(), Optional.empty(), Optional.empty(),
                 List.of(id("a")));
-        BulletSnapshot snapshot = def.createSnapshot(null, RegistryAccess.EMPTY);
+        BulletSnapshot snapshot = ShooterRuntime.createSnapshot(def, null, RegistryAccess.EMPTY);
         // source null → readBound 恒 empty → 不触任何注册表（EMPTY 安全），模板原样保留
         assertEquals(1.0, snapshot.getStat(id("a")), 1e-9);
         assertEquals(2.0, snapshot.getStat(id("b")), 1e-9);
@@ -135,12 +141,12 @@ class ShooterDefinitionCreateSnapshotTest {
     @Test
     void buildSnapshotDamageTypePassedThrough() {
         Holder<DamageType> holder = Holder.direct(new DamageType("modularshoot.test", 0.1f));
-        BulletSnapshot snapshot = ShooterDefinition.buildSnapshot(
+        BulletSnapshot snapshot = ShooterRuntime.buildSnapshot(
                 templateStats(), templateTraits(), null,
                 List.of(), emptyReader(), holder);
         assertSame(holder, snapshot.getDamageType());
         // null 分支：不传 damageType → 快照为 null
-        BulletSnapshot nullSnapshot = ShooterDefinition.buildSnapshot(
+        BulletSnapshot nullSnapshot = ShooterRuntime.buildSnapshot(
                 templateStats(), templateTraits(), null,
                 List.of(), emptyReader(), null);
         assertNull(nullSnapshot.getDamageType());

@@ -6,7 +6,6 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import net.minecraft.ChatFormatting;
-import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
@@ -19,7 +18,7 @@ import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.entity.player.ItemTooltipEvent;
 import org.jetbrains.annotations.Nullable;
 import org.yanbwe.modularshoot.ModularShoot;
-import org.yanbwe.modularshoot.ModularShootAPI;
+import org.yanbwe.modularshoot.api.ModularShootAPI;
 import org.yanbwe.modularshoot.component.ModularShootDataComponents;
 import org.yanbwe.modularshoot.degradation.PluginTypeDegradationHandler;
 import org.yanbwe.modularshoot.plugin.PluginDefinition;
@@ -30,7 +29,7 @@ import org.yanbwe.modularshoot.plugin.PluginTypeRegistry;
 /**
  * Entry point for injecting tooltip sections into plugin item
  * ({@code modularshoot:plugin}) tooltips via NeoForge's
- * {@link ItemTooltipEvent} (设计文档 §插件物品的提示文本, lines 1556-1590).
+ * {@link ItemTooltipEvent}.
  *
  * <p>Registered on the NeoForge game event bus with
  * {@code value = Dist.CLIENT} so the class is only loaded on the physical
@@ -44,16 +43,20 @@ import org.yanbwe.modularshoot.plugin.PluginTypeRegistry;
  *       priority. When the plugin has no tags or every matching category
  *       definition is missing, the line degrades to
  *       {@code 可安装至: 未知} via
- *       {@link PluginTypeDegradationHandler#getDegradedInstallTarget()}
- *       (设计文档 §种类定义丢失降级, line 2361).</li>
+ *       {@link PluginTypeDegradationHandler#getDegradedInstallTarget()}.</li>
  *   <li>{@code <brief>} — grey one-line summary when present.</li>
- *   <li>{@code 互斥: <names>} — grey line listing every other plugin in the
- *       same {@code exclusive_group}, shown before installation so conflicts
- *       are visible in advance (M12 fix).</li>
- *   <li>{@code <按 [Shift] 展开标签>} — hint line; replaced by the tag list
- *       when Shift is held.</li>
+ *   <li>{@code 互斥: <names>} — grey line listing every other registered plugin
+ *       in the same {@code exclusive_group}, shown before installation so
+ *       conflicts are visible in advance. A group without any other
+ *       registered peer produces no line at all: raw group ids are an
+ *       implementation detail and are never shown to players.</li>
+ *   <li>{@code <description>} — the shared {@link PluginDescriptionRenderer}
+ *       paragraph: a short description is shown in full, a long one is
+ *       collapsed to a summary with a "hold Shift" hint and expanded by
+ *       Shift.</li>
+ *   <li>{@code 标签:} — Shift expands the tag list; the Shift hint line is
+ *       emitted once even when the description already carries one.</li>
  * </ul>
- * </p>
  *
  * <p><b>Main-menu safety:</b> the handler skips injection when the viewing
  * player is {@code null} (e.g. search-tree population on startup), since the
@@ -69,8 +72,7 @@ public final class PluginTooltipBuilder {
     }
 
     /**
-     * Reverse index over the plugin / plugin-type registries (阶段 4 /
-     * 任务 4.1): {@code exclusiveGroup -> plugin ids} and
+     * Reverse index over the plugin / plugin-type registries: {@code exclusiveGroup -> plugin ids} and
      * {@code tag -> plugin-type ids}, rebuilt lazily when the registry
      * version changes (i.e. after a datapack reload). Avoids the per-frame
      * O(N) full-registry scans for the mutual-exclusion and install-target
@@ -92,12 +94,10 @@ public final class PluginTooltipBuilder {
      *   <li>Plugin id check — does the stack carry a {@code plugin_data}
      *       component?</li>
      * </ol>
-     * </p>
      *
      * <p>After the guards, a binding-channel plugin that has not been attached
      * yet (no {@code plugin_data} component) gets a grey identity line
-     * {@code 插件: <path>} inserted right below the item name (设计规格 物品
-     * 绑定系统 §7.4). Native plugin items that already carry the component
+     * {@code 插件: <path>} inserted right below the item name. Native plugin items that already carry the component
      * skip this line so the display stays non-redundant.</p>
      *
      * <p>When the plugin definition is missing the tooltip degrades: a grey
@@ -106,8 +106,7 @@ public final class PluginTooltipBuilder {
      * rendered. When the definition is present the "可安装至" line is built
      * by reverse-looking-up every category whose tags intersect the plugin's
      * tags, filtering out missing category definitions via
-     * {@link PluginTypeDegradationHandler#filterValidTypes} (设计文档 line
-     * 2360).</p>
+     * {@link PluginTypeDegradationHandler#filterValidTypes}.</p>
      *
      * @param event the item tooltip event
      */
@@ -129,7 +128,7 @@ public final class PluginTooltipBuilder {
             return; // 主菜单预览场景：无玩家上下文，不注入 tooltip 段
         }
 
-        // 身份标识行（设计规格 物品绑定系统 §7.4）：绑定通道识别的插件在尚未
+        // 身份标识行：绑定通道识别的插件在尚未
         // 附加 PLUGIN_DATA 组件时，在物品名之下插入灰色 "插件: <path>" 行，
         // 便于区分多把绑定插件。已附加组件的原生插件不显示该行，避免冗余。
         // 注意该行必须在插件 id 解析守卫之前注入——绑定插件尚无组件时
@@ -142,8 +141,8 @@ public final class PluginTooltipBuilder {
                                     .append(Component.literal(pluginId.getPath()))));
         }
 
-        // 解析插件 id：组件优先（原生插件），绑定表兜底（绑定插件——规格 §5.4
-        // 插件不附加组件，getPluginId 恒空，必须经 resolvePluginId 才能继续
+        // 解析插件 id：组件优先（原生插件），绑定表兜底（绑定插件不附加组件，
+        // getPluginId 恒空，必须经 resolvePluginId 才能继续
         // 渲染完整的"可安装至"/tag/brief 内容）。
         Optional<ResourceLocation> pluginIdOpt =
                 ModularShootAPI.resolvePluginId(stack, player.registryAccess());
@@ -152,9 +151,25 @@ public final class PluginTooltipBuilder {
         }
 
         RegistryAccess registryAccess = player.registryAccess();
-        ResourceLocation pluginId = pluginIdOpt.get();
+        event.getToolTip().addAll(buildPluginLines(registryAccess, pluginIdOpt.get(), TooltipView.current()));
+    }
+
+    /**
+     * Builds the description block appended to a plugin item's tooltip. The
+     * caller owns the item-tooltip event; this method only resolves the
+     * definition and renders it for the given modifier state so that both the
+     * event path and the layer tests exercise the same code.
+     *
+     * @param registryAccess runtime registry view used to resolve the plugin
+     *                       definition and its install-target types
+     * @param pluginId       logical plugin id (component or binding channel)
+     * @param view           modifier state deciding the description layer
+     * @return ordered tooltip lines (never {@code null}, possibly empty)
+     */
+    static List<Component> buildPluginLines(RegistryAccess registryAccess, ResourceLocation pluginId, TooltipView view) {
         Optional<PluginDefinition> defOpt =
-                ModularShootAPI.getPluginDefinition(registryAccess, pluginId);
+                ModularShootAPI.getPluginDefinition(registryAccess, pluginId)
+                        .map(org.yanbwe.modularshoot.api.PluginView::definition);
 
         List<Component> lines = new ArrayList<>();
         if (defOpt.isEmpty()) {
@@ -162,20 +177,25 @@ public final class PluginTooltipBuilder {
             lines.add(Component.translatable("modularshoot.tooltip.degraded_plugin", pluginId.getPath())
                     .withStyle(ChatFormatting.GRAY));
             lines.add(PluginTypeDegradationHandler.getDegradedInstallTarget());
-        } else {
-            PluginDefinition def = defOpt.get();
-            lines.add(buildInstallTargetLine(def, registryAccess));
-            // P3 fix: one-line grey install guide so players know how to
-            // actually attach the plugin (right-click inside a container).
-            lines.add(Component.translatable("modularshoot.tooltip.install_hint")
-                    .withStyle(ChatFormatting.GRAY));
-            // M12 fix: surface the exclusive group before installation so a
-            // later "mutually exclusive" failure never comes as a surprise.
-            buildExclusiveGroupLine(lines, pluginId, def, registryAccess);
-            addBriefLine(lines, def);
-            addTagSection(lines, def);
+            return lines;
         }
-        event.getToolTip().addAll(lines);
+        PluginDefinition def = defOpt.get();
+        lines.add(buildInstallTargetLine(def, registryAccess));
+        // One-line grey install guide so players know how to
+        // actually attach the plugin (right-click inside a container).
+        lines.add(Component.translatable("modularshoot.tooltip.install_hint")
+                .withStyle(ChatFormatting.GRAY));
+        // Surface the exclusive group before installation so a
+        // later "mutually exclusive" failure never comes as a surprise.
+        buildExclusiveGroupLine(lines, pluginId, def, registryAccess);
+        addBriefLine(lines, def);
+        // Shared description paragraph: identical components to the gun's
+        // plugin bar once this plugin is installed.
+        boolean descriptionCollapsible =
+                PluginDescriptionRenderer.isLongDescription(def.description().orElse(null));
+        lines.addAll(PluginDescriptionRenderer.render(def, view.shift()));
+        addTagSection(lines, def, view, descriptionCollapsible);
+        return lines;
     }
 
     // ------------------------------------------------------------------
@@ -185,8 +205,7 @@ public final class PluginTooltipBuilder {
     /**
      * Builds the grey "可安装至: <categories>" line, or the degraded
      * "可安装至: 未知" placeholder when the plugin has no tags or every
-     * matching category definition is missing (设计文档 lines 1565-1567,
-     * 2360-2361).
+     * matching category definition is missing.
      *
      * @param def            the plugin definition
      * @param registryAccess the runtime registry view
@@ -203,7 +222,7 @@ public final class PluginTooltipBuilder {
         // Matched types come from the registry so this is normally a no-op,
         // but the guard documents the degradation contract and protects
         // against future refactors that might source type ids from stored NBT
-        // (设计文档 line 2360).
+        
         List<ResourceLocation> validIds = PluginTypeDegradationHandler.filterValidTypes(
                 matched.stream().map(MatchedType::id).toList(), registryAccess);
         if (validIds.isEmpty()) {
@@ -231,7 +250,7 @@ public final class PluginTooltipBuilder {
 
     /**
      * Reverse-looks-up every plugin category whose tag set intersects with
-     * the given plugin tags (设计文档 line 1565).
+     * the given plugin tags.
      *
      * @param pluginTags     the plugin's tag ids
      * @param registryAccess the runtime registry view
@@ -257,7 +276,7 @@ public final class PluginTooltipBuilder {
 
     /**
      * Resolves the display name of a plugin category, falling back to the
-     * id path when the definition carries no name (设计文档 §本地化).
+     * id path when the definition carries no name.
      *
      * @param typeId the category id
      * @param def    the category definition
@@ -271,7 +290,7 @@ public final class PluginTooltipBuilder {
      * Compares two matched categories for "可安装至" ordering.
      *
      * <p>Primary sort key: category {@code priority} descending. Secondary
-     * sort key: category id ascending (设计文档 line 1565).</p>
+     * sort key: category id ascending.</p>
      *
      * @param a the first entry
      * @param b the second entry
@@ -292,13 +311,13 @@ public final class PluginTooltipBuilder {
 
     /**
      * Adds the exclusive-group line when the plugin belongs to a mutual
-     * exclusion group (设计文档 §插件互斥组).
+     * exclusion group.
      *
      * <p>Collects the readable names of every other registered plugin sharing
      * the same {@code exclusiveGroup} (name via {@link TooltipUtils#resolveText},
      * falling back to the plugin id path) and shows them joined by "、" so
-     * conflicts are visible before installation (M12 fix). When the group
-     * contains only this plugin, the raw group id is shown instead. Plugins
+     * conflicts are visible before installation. When the group
+     * contains no other registered plugin, no line is emitted at all. Plugins
      * without an exclusive group produce no line.</p>
      *
      * @param lines          the tooltip line accumulator
@@ -329,8 +348,12 @@ public final class PluginTooltipBuilder {
                 }
             });
         }
-        // Join the peer names with "、", resolving lang: prefixes per name; a
-        // group with no peers degrades to the raw group id.
+        if (names.isEmpty()) {
+            // No other registered plugin shares the group: omit the line
+            // entirely instead of exposing the raw group id.
+            return;
+        }
+        // Join the peer names with the list separator, resolving lang: prefixes per name.
         MutableComponent arg = Component.empty();
         for (int i = 0; i < names.size(); i++) {
             if (i > 0) {
@@ -338,16 +361,13 @@ public final class PluginTooltipBuilder {
             }
             arg.append(TooltipUtils.resolveText(names.get(i)));
         }
-        if (names.isEmpty()) {
-            arg = Component.literal(group);
-        }
         lines.add(Component.translatable("modularshoot.tooltip.exclusive_group", arg)
                 .withStyle(ChatFormatting.GRAY));
     }
 
     /**
      * Adds the grey brief summary line when the plugin definition carries a
-     * non-empty brief (设计文档 line 1569).
+     * non-empty brief.
      *
      * @param lines the tooltip line accumulator
      * @param def   the plugin definition
@@ -358,22 +378,28 @@ public final class PluginTooltipBuilder {
     }
 
     /**
-     * Adds the Shift-expanded tag list or the collapsed Shift-hint line
-     * (设计文档 lines 1571-1587).
+     * Adds the Shift-expanded tag list or the collapsed Shift-hint line.
      *
-     * @param lines the tooltip line accumulator
-     * @param def   the plugin definition
+     * @param lines              the tooltip line accumulator
+     * @param def                the plugin definition
+     * @param view               the modifier-key snapshot deciding the layer
+     * @param hintAlreadyShown   {@code true} when the description paragraph
+     *                           already emitted a Shift hint, so the same
+     *                           instruction is not repeated twice
      */
-    private static void addTagSection(List<Component> lines, PluginDefinition def) {
-        if (Screen.hasShiftDown()) {
+    private static void addTagSection(
+            List<Component> lines, PluginDefinition def, TooltipView view, boolean hintAlreadyShown) {
+        if (view.shift()) {
             lines.add(Component.translatable("modularshoot.tooltip.tags_header").withStyle(ChatFormatting.GRAY));
             for (ResourceLocation tag : def.tags()) {
                 lines.add(Component.literal("  " + tag).withStyle(ChatFormatting.GRAY));
             }
-            lines.add(Component.translatable("modularshoot.tooltip.hint_shift_collapse_tags")
-                    .withStyle(ChatFormatting.DARK_GRAY));
-        } else {
-            lines.add(Component.translatable("modularshoot.tooltip.hint_shift_expand_tags")
+            if (!hintAlreadyShown) {
+                lines.add(Component.translatable("modularshoot.tooltip.hint_shift_collapse_details")
+                        .withStyle(ChatFormatting.DARK_GRAY));
+            }
+        } else if (!hintAlreadyShown) {
+            lines.add(Component.translatable("modularshoot.tooltip.hint_shift_expand_details")
                     .withStyle(ChatFormatting.DARK_GRAY));
         }
     }

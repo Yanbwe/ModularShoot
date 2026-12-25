@@ -18,8 +18,9 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.ItemAttributeModifiers;
+import org.yanbwe.modularshoot.support.TestRegistryAccess;
 import org.junit.jupiter.api.Test;
-import org.yanbwe.modularshoot.ModularShootAPI;
+import org.yanbwe.modularshoot.api.ModularShootAPI;
 import org.yanbwe.modularshoot.component.GunData;
 import org.yanbwe.modularshoot.component.ModularShootDataComponents;
 import org.yanbwe.modularshoot.plugin.PluginDefinition;
@@ -51,26 +52,8 @@ class AttributeModifierServiceMountTest {
     private static final ResourceLocation ATTACK_DAMAGE = ResourceLocation.parse("minecraft:generic.attack_damage");
 
     static {
-        // FML shim + game-version shim, then full vanilla registry bootstrap
-        // (identical to AttributeModifierServiceIdTest).
-        net.neoforged.fml.loading.LoadingModList.of(
-                List.of(), List.of(), List.of(), List.of(), Map.of());
-        net.minecraft.SharedConstants.setVersion(net.minecraft.DetectedVersion.BUILT_IN);
-        net.minecraft.server.Bootstrap.bootStrap();
-        bindGunDataHolder();
-    }
-
-    /** Binds the {@code GUN_DATA} DeferredHolder to a direct holder for headless stack reads. */
-    private static void bindGunDataHolder() {
-        try {
-            Field holderField = net.neoforged.neoforge.registries.DeferredHolder.class.getDeclaredField("holder");
-            holderField.setAccessible(true);
-            DataComponentType<GunData> gunType = new DataComponentType.Builder<GunData>()
-                    .persistent(GunData.CODEC).build();
-            holderField.set(ModularShootDataComponents.GUN_DATA, Holder.direct(gunType));
-        } catch (Exception e) {
-            throw new IllegalStateException("GUN_DATA DeferredHolder bind failed", e);
-        }
+        TestRegistryAccess.create();
+        TestRegistryAccess.ensureComponentsRegistered();
     }
 
     @Test

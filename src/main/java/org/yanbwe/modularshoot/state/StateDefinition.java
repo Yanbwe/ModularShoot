@@ -13,6 +13,7 @@ import net.minecraft.core.UUIDUtil;
 import net.minecraft.resources.ResourceLocation;
 import org.jetbrains.annotations.Nullable;
 import org.yanbwe.modularshoot.bullet.StateConditionEvaluator;
+import org.yanbwe.modularshoot.registry.FrameworkIdCodec;
 import org.yanbwe.modularshoot.registry.gun.Modifier;
 
 /**
@@ -23,7 +24,7 @@ import org.yanbwe.modularshoot.registry.gun.Modifier;
  * supplied by the registry itself and is therefore <strong>not</strong> a
  * field of this record. Callers obtain it from the registry holder/key.</p>
  *
- * <p>JSON keys (see 设计文档 §状态存储系统):
+ * <p>JSON keys:
  * <ul>
  *   <li>{@code domain} — ownership domain: {@code gun}, {@code player}, or
  *       {@code bullet}.</li>
@@ -40,7 +41,7 @@ import org.yanbwe.modularshoot.registry.gun.Modifier;
  *       modifier batches; each entry pairs an enable condition (which state
  *       to test, optional explicit domain, the op and the typed threshold)
  *       with the modifiers to apply when the condition holds at bullet
- *       creation time. Default empty (设计规格 §3.5).</li>
+ *       creation time. Default empty.</li>
  * </ul>
  *
  * <p>The {@code value_type} field is always written. The
@@ -70,9 +71,8 @@ public record StateDefinition(
      * Compact constructor: substitute an empty list for a {@code null}
      * {@code visualModifiers} argument and copy the list into an immutable
      * snapshot so callers cannot mutate the record's internal state after
-     * construction (设计规格 §3.4: aggregated style values frozen at
-     * creation time). Also coerces {@code defaultValue} onto the declared
-     * {@code valueType} (审查 R4 — see {@link #coerceDefaultValue}).
+     * construction. Also coerces {@code defaultValue} onto the declared
+     * {@code valueType}.
      */
     public StateDefinition {
         visualModifiers = visualModifiers == null ? List.of() : List.copyOf(visualModifiers);
@@ -80,7 +80,7 @@ public record StateDefinition(
     }
 
     /**
-     * Converges a default value onto the declared value type (审查 R4).
+     * Converges a default value onto the declared value type.
      *
      * <p>The {@code default_value} decode chain tries codecs in order with
      * DOUBLE before FLOAT, so a JSON {@code value_type: "float"} with
@@ -337,8 +337,8 @@ public record StateDefinition(
 
     /**
      * One conditional binding: an enable condition plus the modifiers to
-     * apply when the condition holds at bullet creation time
-     * (设计规格 §3.5). The modifiers list is copied into an immutable
+     * apply when the condition holds at bullet creation time.
+     * The modifiers list is copied into an immutable
      * snapshot by the compact constructor.
      *
      * <p>JSON shape:
@@ -360,7 +360,7 @@ public record StateDefinition(
      * <p>The modifiers list uses {@link Modifier#LIST_CODEC} so a single
      * unrecognised {@code "type"} key decodes to an
      * {@link org.yanbwe.modularshoot.registry.gun.UnsupportedModifier}
-     * sentinel rather than failing the whole batch (spec §5).</p>
+     * sentinel rather than failing the whole batch.</p>
      *
      * @param condition the enable condition (never {@code null})
      * @param modifiers the modifiers applied when the condition holds;
@@ -382,13 +382,12 @@ public record StateDefinition(
     /**
      * Single enabling condition for a {@link StateVisualModifier}: which
      * state to test, an optional explicit domain (caller resolves source
-     * when omitted), the comparison op and the typed threshold value
-     * (设计规格 §3.5).
+     * when omitted), the comparison op and the typed threshold value.
      *
      * <p>When {@link #domain} is absent, {@link
      * org.yanbwe.modularshoot.bullet.VisualCompositionService} resolves the
-     * source by trying per-bullet state first, then per-gun state (spec
-     * §3.5 domain resolution). When present, only the explicitly-named
+     * source by trying per-bullet state first, then per-gun state. When
+     * present, only the explicitly-named
      * domain is consulted (e.g. {@code "bullet"} reads from the
      * {@link org.yanbwe.modularshoot.bullet.BulletSnapshot} state map;
      * {@code "gun"} from the {@link org.yanbwe.modularshoot.component.GunData}
@@ -398,7 +397,7 @@ public record StateDefinition(
      * <p>The threshold {@link #value} is a typed JSON primitive: a number
      * (for INT/LONG/DOUBLE/FLOAT states), a boolean (for BOOLEAN) or a
      * string (for STRING). UUID thresholds are not supported (the caller
-     * skips + warns per spec §5).</p>
+     * skips + warns per).</p>
      *
      * @param state  the state id to test, never {@code null}
      * @param domain optional explicit domain; empty when caller resolves
@@ -416,7 +415,7 @@ public record StateDefinition(
 
         public static final Codec<VisualCondition> CODEC = Codec.lazyInitialized(() -> RecordCodecBuilder.create(
                 instance -> instance.group(
-                        ResourceLocation.CODEC.fieldOf("state").forGetter(VisualCondition::state),
+                        FrameworkIdCodec.CODEC.fieldOf("state").forGetter(VisualCondition::state),
                         StateDomain.CODEC.optionalFieldOf("domain").forGetter(VisualCondition::domain),
                         StateConditionEvaluator.Op.CODEC.fieldOf("op").forGetter(VisualCondition::op),
                         TYPED_VALUE_CODEC.optionalFieldOf("value").forGetter(vc -> Optional.ofNullable(vc.value()))

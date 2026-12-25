@@ -1,90 +1,106 @@
-name: Build and Publish Release
+name: Publish Release
 
 on:
   push:
     tags:
-      - 'v*'
-      - '[0-9]*'
-  workflow_dispatch:
+      - 'v*.*.*'
 
+# Default to read-only. Only the publish job receives the scopes it needs.
 permissions:
-  contents: write
-  packages: write
+  contents: read
+
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   publish:
+    name: Build, publish, and release (Java 21)
     runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+      packages: write
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - name: Checkout tagged commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
-      - name: Setup JDK 21
-        uses: actions/setup-java@v4
+      - name: Set up Java 21
+        uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
         with:
-          java-version: 21
-          distribution: 'temurin'
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
 
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
-
-      - name: Resolve version
-        id: version
-        run: |
-          if [ "${{ github.event_name }}" = "push" ]; then
-            TAG="${GITHUB_REF_NAME}"
-            VERSION="${TAG#v}"
-          else
-            VERSION="$(sed -n 's/^mod_version=//p' gradle.properties)"
-            TAG="${VERSION}"
-          fi
-          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
-
-      - name: Sync mod version with tag
-        run: sed -i "s/^mod_version=.*/mod_version=${{ steps.version.outputs.version }}/" gradle.properties
-
-      - name: Grant execute permission for gradlew
+      - name: Make Gradle wrapper executable
         run: chmod +x gradlew
 
-      - name: Build
-        run: ./gradlew build --no-daemon
+      - name: Validate tag, mod version, and both changelogs
+        id: release
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: python3 .github/scripts/validate_release.py
 
-      - name: Upload build artifact
-        uses: actions/upload-artifact@v4
+      - name: Check public documentation for private references
+        run: python3 .github/scripts/check_public_docs.py
+
+      - name: Build and test the tagged commit
+        run: ./gradlew --no-daemon clean build javadoc --console=plain
+
+      - name: Verify release artifact contents
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+        run: python3 .github/scripts/verify_distribution.py --version "$VERSION" --libs build/libs
+
+      - name: Generate and verify SHA-256 checksums
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          set -euo pipefail
+          cd build/libs
+          sha256sum "modularshoot-${VERSION}.jar" "modularshoot-${VERSION}-sources.jar" "modularshoot-${VERSION}-javadoc.jar" > SHA256SUMS
+          sha256sum -c SHA256SUMS
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: mod-jar
-          path: build/libs/*.jar
+          name: modularshoot-${{ steps.release.outputs.version }}-release
+          path: |
+            build/libs/modularshoot-${{ steps.release.outputs.version }}.jar
+            build/libs/modularshoot-${{ steps.release.outputs.version }}-sources.jar
+            build/libs/modularshoot-${{ steps.release.outputs.version }}-javadoc.jar
+            build/libs/SHA256SUMS
           if-no-files-found: error
+          retention-days: 30
 
-      - name: Publish to GitHub Packages
-        run: ./gradlew publish --no-daemon
+      - name: Publish Maven publication to GitHub Packages
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_ACTOR: ${{ github.actor }}
+        run: ./gradlew --no-daemon publishMavenJavaPublicationToGitHubPackagesRepository --console=plain
 
-      - name: Create GitHub Release
+      - name: Create or update GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.release.outputs.tag }}
+          VERSION: ${{ steps.release.outputs.version }}
         run: |
-          TAG="${{ steps.version.outputs.tag }}"
-          NOTES_FILE="$RUNNER_TEMP/release_notes.md"
-          awk -v v="[${{ steps.version.outputs.version }}]" \
-            'BEGIN{f=0} /^## /{if(index($0,v)>0){f=1}else if(f){exit}} f' \
-            CHANGELOG.md > "$NOTES_FILE"
-          JARS=$(find build/libs -maxdepth 1 -name '*.jar' \
-            ! -name '*-sources.jar' ! -name '*-javadoc.jar' ! -name '*-api.jar')
-          if [ -z "$JARS" ]; then
-            echo "::error::No release jar found in build/libs"
-            exit 1
-          fi
-          ARGS=(--title "$TAG")
-          if [ -s "$NOTES_FILE" ]; then
-            ARGS+=(--notes-file "$NOTES_FILE")
-          else
-            ARGS+=(--generate-notes)
-          fi
+          set -euo pipefail
+          NOTES_FILE="$RUNNER_TEMP/release-notes.md"
+          awk -v v="[$VERSION]" 'BEGIN{f=0} /^## \[/{if(index($0,v)>0){f=1}else if(f){exit}} f' CHANGELOG.md > "$NOTES_FILE"
+          printf "\n---\n\n" >> "$NOTES_FILE"
+          awk -v v="[$VERSION]" 'BEGIN{f=0} /^## \[/{if(index($0,v)>0){f=1}else if(f){exit}} f' CHANGELOG_EN.md >> "$NOTES_FILE"
+          test -s "$NOTES_FILE"
+          ASSETS=(
+            "build/libs/modularshoot-${VERSION}.jar"
+            "build/libs/modularshoot-${VERSION}-sources.jar"
+            "build/libs/modularshoot-${VERSION}-javadoc.jar"
+            "build/libs/SHA256SUMS"
+          )
+          for asset in "${ASSETS[@]}"; do test -f "$asset"; done
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release edit "$TAG" "${ARGS[@]}"
-            for jar in $JARS; do gh release upload "$TAG" "$jar" --clobber; done
+            gh release edit "$TAG" --title "$TAG" --notes-file "$NOTES_FILE"
+            gh release upload "$TAG" "${ASSETS[@]}" --clobber
           else
-            gh release create "$TAG" $JARS "${ARGS[@]}"
+            gh release create "$TAG" "${ASSETS[@]}" --title "$TAG" --notes-file "$NOTES_FILE" --verify-tag
           fi

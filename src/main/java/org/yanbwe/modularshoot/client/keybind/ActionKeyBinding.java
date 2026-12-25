@@ -23,14 +23,14 @@ import org.yanbwe.modularshoot.client.ActionKeyHandler;
  * singleton directly, and handed to NeoForge through
  * {@link RegisterKeyMappingsEvent}. That event implements
  * {@code IModBusEvent}, so NeoForge auto-routes the handler to the mod event
- * bus (设计文档 §键位绑定). The class-level
+ * bus. The class-level
  * {@code @EventBusSubscriber(value = Dist.CLIENT)} ensures the client-only
  * {@link KeyMapping} type is never class-loaded on a dedicated server.</p>
  *
  * <p><b>Press detection:</b> {@link ClientTickEvent.Pre} is polled every
  * client tick. {@link KeyMapping#consumeClick()} drains a single queued
  * press and returns {@code true} for exactly that tick, which is the
- * "single press" semantics the design doc requires. The result is latched
+ * "single press" semantics required here. The result is latched
  * into {@link #actionPressed} so the client-side {@link ActionKeyHandler}
  * forwarder can query it once via {@link #isActionPressed()} without itself
  * touching the {@link KeyMapping} state.</p>
@@ -40,7 +40,7 @@ import org.yanbwe.modularshoot.client.ActionKeyHandler;
  * use R. The player can still rebind it freely under
  * Options → Controls → Key Bindings → ModularShoot.</p>
  *
- * @see ClientShootSender for the same {@code value = Dist.CLIENT} subscriber pattern
+ * @see org.yanbwe.modularshoot.client.ClientShootSender for the same {@code value = Dist.CLIENT} subscriber pattern
  */
 @EventBusSubscriber(modid = ModularShoot.MODID, value = Dist.CLIENT)
 public final class ActionKeyBinding {

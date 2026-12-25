@@ -5,6 +5,7 @@ import com.mojang.serialization.codecs.RecordCodecBuilder;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicLong;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.UUIDUtil;
 import net.minecraft.nbt.CompoundTag;
@@ -34,6 +35,9 @@ import org.yanbwe.modularshoot.state.GunStateStorage;
  * @param modifierVersion anti-cheat version counter; incremented on every
  *                        install/uninstall/lock change. Sent with shoot packets
  *                        so the server can reject stale-modifier exploits
+ * @param definitionGeneration definition generation at which this gun's stored
+ *                        attribute modifiers were computed; {@code 0} for legacy
+ *                        data and freshly created guns before their first refresh
  * @param state           per-gun state payload (kill stacks, heat, etc.) stored as a
  *                        compound tag for Codec-friendly serialisation. A typed
  *                        {@code Map<ResourceLocation, Object>} view is exposed via
@@ -41,7 +45,7 @@ import org.yanbwe.modularshoot.state.GunStateStorage;
  *                        accessors {@link #getStateValue}/{@link #withStateValue}/
  *                        {@link #clearStateValue}; the dispatch codecs live in
  *                        {@link org.yanbwe.modularshoot.state.StateValueCodecs}.<br>
- *                        <strong>Immutability contract (阶段 7 / 任务 7.1):</strong> a
+ *                        <strong>Immutability contract:</strong> a
  *                        {@link GunData} is immutable, but the {@code CompoundTag}
  *                        returned by {@link #state()} / the record accessor is the
  *                        <em>live backing tag</em> held by this instance — it must
@@ -57,22 +61,51 @@ import org.yanbwe.modularshoot.state.GunStateStorage;
  *                        hot tooltip/render path); the convergence is the
  *                        read-only contract above plus the fact that all mutation
  *                        flows through the accessors, which replace the tag with a
- *                        fresh immutable one. (审查 Low — 文档/实现偏差)
+ *                        fresh immutable one. 
  */
 public record GunData(
         ResourceLocation gunId,
         UUID gunInstanceUuid,
         List<PluginInstance> installedPlugins,
         int modifierVersion,
-        CompoundTag state
-) {
+        CompoundTag state,
+        long revision,
+        long definitionGeneration
+) implements org.yanbwe.modularshoot.api.GunDataView {
+    private static final AtomicLong REVISION_SEQUENCE = new AtomicLong();
+
+    private static long nextRevision() {
+        return REVISION_SEQUENCE.incrementAndGet();
+    }
+
+    /** Compatibility constructor allocating a fresh revision (definition generation 0). */
+    public GunData(ResourceLocation gunId, UUID gunInstanceUuid, List<PluginInstance> installedPlugins,
+            int modifierVersion, CompoundTag state) {
+        this(gunId, gunInstanceUuid, installedPlugins, modifierVersion, state, nextRevision(), 0L);
+    }
+
+    /** Compatibility constructor with an explicit revision (definition generation 0). */
+    public GunData(ResourceLocation gunId, UUID gunInstanceUuid, List<PluginInstance> installedPlugins,
+            int modifierVersion, CompoundTag state, long revision) {
+        this(gunId, gunInstanceUuid, installedPlugins, modifierVersion, state, revision, 0L);
+    }
+
+    public GunData {
+        if (revision <= 0) {
+            revision = nextRevision();
+        } else {
+            REVISION_SEQUENCE.accumulateAndGet(revision, Math::max);
+        }
+    }
     public static final Codec<GunData> CODEC = RecordCodecBuilder.create(
             instance -> instance.group(
                     ResourceLocation.CODEC.fieldOf("gun_id").forGetter(GunData::gunId),
                     UUIDUtil.CODEC.fieldOf("gun_instance_uuid").forGetter(GunData::gunInstanceUuid),
                     PluginInstance.CODEC.listOf().optionalFieldOf("installed_plugins", List.of()).forGetter(GunData::installedPlugins),
                     Codec.INT.optionalFieldOf("modifier_version", 0).forGetter(GunData::modifierVersion),
-                    CompoundTag.CODEC.optionalFieldOf("state", new CompoundTag()).forGetter(GunData::state)
+                    CompoundTag.CODEC.optionalFieldOf("state", new CompoundTag()).forGetter(GunData::state),
+                    Codec.LONG.optionalFieldOf("revision", 0L).forGetter(GunData::revision),
+                    Codec.LONG.optionalFieldOf("definition_generation", 0L).forGetter(GunData::definitionGeneration)
             ).apply(instance, GunData::new)
     );
 
@@ -95,8 +128,7 @@ public record GunData(
      * {@code modularshoot:states} registry to dispatch value types.
      * Entries whose state id is not registered are preserved as their raw
      * entry {@link CompoundTag} so a full
-     * {@code stateMap()}&harr;{@code withStateMap()} round-trip is lossless
-     * (W26 fix).</p>
+     * {@code stateMap()}&harr;{@code withStateMap()} round-trip is lossless.</p>
      *
      * @param registryAccess the runtime registry view (from a loaded world)
      * @return a mutable map of state id to decoded value (or raw entry tag
@@ -116,7 +148,7 @@ public record GunData(
      */
     public GunData withStateMap(Map<ResourceLocation, Object> map, RegistryAccess registryAccess) {
         return new GunData(gunId, gunInstanceUuid, installedPlugins, modifierVersion,
-                GunStateStorage.fromMap(map, registryAccess));
+                GunStateStorage.fromMap(map, registryAccess), nextRevision(), definitionGeneration);
     }
 
     /**
@@ -147,7 +179,7 @@ public record GunData(
     public GunData withStateValue(
             ResourceLocation stateId, @Nullable Object value, RegistryAccess registryAccess) {
         return new GunData(gunId, gunInstanceUuid, installedPlugins, modifierVersion,
-                GunStateStorage.setStateValue(state, stateId, value, registryAccess));
+                GunStateStorage.setStateValue(state, stateId, value, registryAccess), nextRevision(), definitionGeneration);
     }
 
     /**
@@ -161,6 +193,6 @@ public record GunData(
      */
     public GunData clearStateValue(ResourceLocation stateId) {
         return new GunData(gunId, gunInstanceUuid, installedPlugins, modifierVersion,
-                GunStateStorage.clearStateValue(state, stateId));
+                GunStateStorage.clearStateValue(state, stateId), nextRevision(), definitionGeneration);
     }
 }

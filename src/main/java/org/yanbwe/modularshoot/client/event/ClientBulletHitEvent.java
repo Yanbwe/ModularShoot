@@ -9,7 +9,7 @@ import org.jetbrains.annotations.Nullable;
 import org.yanbwe.modularshoot.network.BulletHitS2CPacket.HitType;
 
 /**
- * 客户端子弹命中事件（设计文档 §音效系统 — 命中特效钩子）。
+ * 客户端子弹命中事件。
  *
  * <p>客户端收到 {@code BulletHitS2CPacket} 时、在播放默认命中音效之前 post
  * 到 {@code NeoForge.EVENT_BUS}。框架默认不生成任何命中粒子——视觉特效完全
@@ -26,6 +26,10 @@ import org.yanbwe.modularshoot.network.BulletHitS2CPacket.HitType;
  * {@code hit_pierce}）；枪械未配置该槽位时为 {@code null}（默认静音）。
  * 监听方也可忽略该 ID 自行选择音效。</p>
  *
+ * <p>{@link #isKill()} 表示这次命中是否击杀了目标（服务端在伤害结算后
+ * 判定，仅实体命中可能为 {@code true}）；{@link #isPierce()} 表示子弹
+ * 穿透后继续飞行。</p>
+ *
  * <p>仅在物理客户端触发（数据包为 playToClient），不会在服务端出现。</p>
  */
 public class ClientBulletHitEvent extends Event implements ICancellableEvent {
@@ -35,6 +39,7 @@ public class ClientBulletHitEvent extends Event implements ICancellableEvent {
     private final int hitEntityId;
     @Nullable
     private final ResourceLocation soundId;
+    private final boolean kill;
 
     /**
      * @param level       客户端世界
@@ -43,14 +48,16 @@ public class ClientBulletHitEvent extends Event implements ICancellableEvent {
      * @param hitEntityId 被命中实体的网络 ID；非实体命中时为
      *                    {@code BulletHitS2CPacket.NO_ENTITY}（-1）
      * @param soundId     枪械 sounds 槽位解析的命中音效 ID；未配置时为 null
+     * @param kill        这次命中是否击杀了目标
      */
     public ClientBulletHitEvent(ClientLevel level, Vec3 hitPos, HitType hitType,
-                                int hitEntityId, @Nullable ResourceLocation soundId) {
+                                int hitEntityId, @Nullable ResourceLocation soundId, boolean kill) {
         this.level = level;
         this.hitPos = hitPos;
         this.hitType = hitType;
         this.hitEntityId = hitEntityId;
         this.soundId = soundId;
+        this.kill = kill;
     }
 
     /** @return 客户端世界，用于粒子/音效播放 */
@@ -77,5 +84,15 @@ public class ClientBulletHitEvent extends Event implements ICancellableEvent {
     @Nullable
     public ResourceLocation getSoundId() {
         return soundId;
+    }
+
+    /** @return 这次命中是否击杀了目标（仅实体命中可能为 true） */
+    public boolean isKill() {
+        return kill;
+    }
+
+    /** @return 子弹是否穿透该目标/方块后继续飞行 */
+    public boolean isPierce() {
+        return hitType == HitType.PIERCE;
     }
 }

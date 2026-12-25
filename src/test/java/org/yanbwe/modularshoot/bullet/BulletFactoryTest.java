@@ -5,13 +5,17 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import net.minecraft.core.RegistryAccess;
+import net.minecraft.core.Holder;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.damagesource.DamageScaling;
+import net.minecraft.world.damagesource.DamageType;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.yanbwe.modularshoot.trait.TraitHookRegistryTestSupport;
 import org.yanbwe.modularshoot.trait.TraitHookRegistry;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -64,7 +68,7 @@ class BulletFactoryTest {
 
     @BeforeEach
     void setUp() {
-        TraitHookRegistry.clear();
+        TraitHookRegistryTestSupport.clear();
         manager = new BulletManager(DIM_KEY);
     }
 
@@ -98,7 +102,8 @@ class BulletFactoryTest {
 
         assertSame(TEST_STYLE, bullet.getComposedStyle(),
                 "factory must freeze the composer's visual style at creation");
-        assertSame(snapshot, bullet.getSnapshot(), "factory must carry the given snapshot");
+        assertNotSame(snapshot, bullet.getSnapshot(),
+                "factory must expose its own snapshot copy, not the caller's mutable instance");
         assertEquals(new Vec3(1, 0, 0), bullet.getDirection(),
                 "factory-created bullet must normalise the supplied direction");
     }
@@ -150,5 +155,128 @@ class BulletFactoryTest {
                         "fireBullet",
                         Level.class, Vec3.class, Vec3.class, BulletSnapshot.class, UUID.class),
                 "BulletManager must not expose the mixed fireBullet creation entry point");
+    }
+
+    // ------------------------------------------------------------------
+    // Snapshot ownership: defensive copy + read-only handle view
+    // ------------------------------------------------------------------
+
+    private static final ResourceLocation STAT_ID = ResourceLocation.parse("modularshoot:test_stat");
+    private static final ResourceLocation TRAIT_ID = ResourceLocation.parse("modularshoot:test_trait");
+    private static final ResourceLocation STATE_ID = ResourceLocation.parse("modularshoot:test_state");
+
+    private static Holder<DamageType> damageHolder(String id) {
+        return Holder.direct(new DamageType(id, DamageScaling.NEVER, 0.0f));
+    }
+
+    private static BulletSnapshot populatedSnapshot(Holder<DamageType> damageType) {
+        Map<ResourceLocation, Double> stats = new HashMap<>();
+        stats.put(STAT_ID, 1.5);
+        Map<ResourceLocation, Boolean> traits = new HashMap<>();
+        traits.put(TRAIT_ID, true);
+        Map<ResourceLocation, Object> state = new HashMap<>();
+        state.put(STATE_ID, "initial");
+        return new BulletSnapshot(stats, traits, damageType, null, null, null, state);
+    }
+
+    @Test
+    void recordCopiesCallerSnapshotAndExposesReadOnlyView() {
+        Holder<DamageType> originalDamage = damageHolder("test:original");
+        Holder<DamageType> changedDamage = damageHolder("test:changed");
+        BulletSnapshot source = populatedSnapshot(originalDamage);
+        BulletRecord bullet = stubbedFactory().createAndRegister(
+                manager, null, RegistryAccess.EMPTY, Vec3.ZERO, new Vec3(1, 0, 0), source, null, null);
+
+        org.yanbwe.modularshoot.api.BulletSnapshot view = bullet.getSnapshot();
+        assertNotSame(source, view, "the handle must not expose the caller's snapshot instance");
+        assertEquals(1.5, view.getStat(STAT_ID));
+        assertTrue(view.getTrait(TRAIT_ID));
+        assertEquals("initial", view.<String>getState(STATE_ID));
+        assertSame(originalDamage, view.getDamageType());
+
+        source.setStat(STAT_ID, 99.0);
+        source.setTrait(TRAIT_ID, false);
+        source.setState(STATE_ID, "mutated");
+        source.setDamageType(changedDamage);
+
+        assertEquals(1.5, view.getStat(STAT_ID), "later caller stat writes must not reach the bullet");
+        assertTrue(view.getTrait(TRAIT_ID), "later caller trait writes must not reach the bullet");
+        assertEquals("initial", view.<String>getState(STATE_ID), "later caller state writes must not reach the bullet");
+        assertSame(originalDamage, view.getDamageType(), "later caller damage-type writes must not reach the bullet");
+
+        assertThrows(UnsupportedOperationException.class, () -> view.getStats().put(STAT_ID, 5.0),
+                "the view's stats map must be unmodifiable");
+        assertThrows(UnsupportedOperationException.class, () -> view.getTraits().put(TRAIT_ID, false),
+                "the view's traits map must be unmodifiable");
+
+        BulletSnapshot independent = (BulletSnapshot) view.copy();
+        assertNotSame(view, independent);
+        independent.setStat(STAT_ID, 7.0);
+        independent.setTrait(TRAIT_ID, false);
+        independent.setState(STATE_ID, "copy-only");
+        independent.setDamageType(changedDamage);
+        assertEquals(1.5, view.getStat(STAT_ID), "mutating a copy must not reach the in-flight bullet");
+        assertTrue(view.getTrait(TRAIT_ID));
+        assertEquals("initial", view.<String>getState(STATE_ID));
+        assertSame(originalDamage, view.getDamageType());
+    }
+
+    @Test
+    void twoBulletsFromSameSnapshotDoNotShareCollections() throws Exception {
+        Holder<DamageType> originalDamage = damageHolder("test:original");
+        Holder<DamageType> changedDamage = damageHolder("test:changed");
+        BulletSnapshot source = populatedSnapshot(originalDamage);
+        BulletFactory factory = stubbedFactory();
+        BulletRecord first = factory.createAndRegister(
+                manager, null, RegistryAccess.EMPTY, Vec3.ZERO, new Vec3(1, 0, 0), source, null, null);
+        BulletRecord second = factory.createAndRegister(
+                manager, null, RegistryAccess.EMPTY, Vec3.ZERO, new Vec3(1, 0, 0), source, null, null);
+
+        assertNotSame(first.getSnapshot(), second.getSnapshot());
+        assertNotSame(first.getSnapshot().getStats(), second.getSnapshot().getStats(),
+                "each bullet must own a distinct stats map");
+        assertNotSame(first.getSnapshot().getTraits(), second.getSnapshot().getTraits(),
+                "each bullet must own a distinct traits map");
+
+        var snapshotField = BulletRecord.class.getDeclaredField("snapshot");
+        snapshotField.setAccessible(true);
+        BulletSnapshot firstInternal = (BulletSnapshot) snapshotField.get(first);
+        BulletSnapshot secondInternal = (BulletSnapshot) snapshotField.get(second);
+        assertNotSame(firstInternal, secondInternal);
+
+        firstInternal.setStat(STAT_ID, 42.0);
+        firstInternal.setTrait(TRAIT_ID, false);
+        firstInternal.setState(STATE_ID, "first-only");
+        firstInternal.setDamageType(changedDamage);
+
+        assertEquals(42.0, first.getSnapshot().getStat(STAT_ID), "sanity: the first bullet changed");
+        assertEquals(1.5, second.getSnapshot().getStat(STAT_ID), "second bullet keeps its own stats");
+        assertTrue(second.getSnapshot().getTrait(TRAIT_ID), "second bullet keeps its own traits");
+        assertEquals("initial", second.getSnapshot().<String>getState(STATE_ID),
+                "second bullet keeps its own state map");
+        assertSame(originalDamage, second.getSnapshot().getDamageType(),
+                "second bullet keeps its own damage type");
+    }
+
+    @Test
+    void builderChangesAfterBuildDoNotReachInFlightBullet() {
+        Holder<DamageType> originalDamage = damageHolder("test:original");
+        Holder<DamageType> changedDamage = damageHolder("test:changed");
+        BulletSnapshotBuilder builder = new BulletSnapshotBuilder()
+                .stat(STAT_ID, 1.5)
+                .trait(TRAIT_ID, true)
+                .state(STATE_ID, "initial")
+                .damageType(originalDamage);
+        BulletSnapshot built = builder.build();
+        BulletRecord bullet = stubbedFactory().createAndRegister(
+                manager, null, RegistryAccess.EMPTY, Vec3.ZERO, new Vec3(1, 0, 0), built, null, null);
+
+        builder.stat(STAT_ID, 99.0).trait(TRAIT_ID, false).state(STATE_ID, "changed").damageType(changedDamage);
+        built.setStat(STAT_ID, 77.0);
+
+        assertEquals(1.5, bullet.getSnapshot().getStat(STAT_ID));
+        assertTrue(bullet.getSnapshot().getTrait(TRAIT_ID));
+        assertEquals("initial", bullet.getSnapshot().<String>getState(STATE_ID));
+        assertSame(originalDamage, bullet.getSnapshot().getDamageType());
     }
 }

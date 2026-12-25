@@ -26,18 +26,18 @@ import org.yanbwe.modularshoot.network.BulletS2CPacket.FullBulletEntry;
 
 /**
  * Client-side singleton managing the set of in-flight {@link BulletRenderObject}
- * instances (设计文档 §渲染对象与渲染管理器).
+ * instances.
  *
  * <p>This is the client-side counterpart to the server-side
  * {@code BulletManager}. Where the server manages logical bullets (collision,
  * damage, trajectory), this manager only handles pure visual data — it never
  * participates in game logic, collision detection, or vanilla entity
  * traversal. This upholds the core design principle that bullets are not
- * Minecraft entities (设计文档 §客户端视觉同步与渲染).</p>
+ * Minecraft entities.</p>
  *
  * <p>Lifecycle is driven entirely by {@link BulletS2CPacket} messages from the
  * server. On each packet the manager reconciles its render-object map
- * according to the packet's three buckets (设计文档 §同步策略, lines 2045-2048):</p>
+ * according to the packet's three buckets:</p>
  * <ul>
  *   <li>{@link BulletS2CPacket#newBullets()} (full entries) → create a
  *       {@link BulletRenderObject} (or update an existing one with full
@@ -58,9 +58,9 @@ import org.yanbwe.modularshoot.network.BulletS2CPacket.FullBulletEntry;
  * interpolation pair), new ids are created, and ids absent from the packet
  * are removed — the other buckets are ignored. This recovers from any dropped
  * delta packets (periodic drift recovery) without the per-interval visual
- * jump that a full rebuild caused (设计文档 §同步策略).</p>
+ * jump that a full rebuild caused.</p>
  *
- * <p>Position interpolation (回弹修复): each render object keeps a
+ * <p>Position interpolation: each render object keeps a
  * {@link BulletRenderObject#getPrevPosition() prevPosition} that lags one sync
  * segment behind {@link BulletRenderObject#getPosition() position}. The
  * renderer blends the two with
@@ -69,8 +69,7 @@ import org.yanbwe.modularshoot.network.BulletS2CPacket.FullBulletEntry;
  * smooth high-speed bullets across frames. The client-tick {@code partialTick}
  * is deliberately not used for the lerp: the pair is advanced by network
  * packets (server-tick clock), so a packet-less client tick would reset
- * {@code partialTick} and bounce a stale pair backward
- * (设计文档 §位置插值; see {@link RenderInterpolation#interpolationFactor}).</p>
+ * {@code partialTick} and bounce a stale pair backward.</p>
  *
  * <p>Render objects are cleaned up automatically on level unload and player
  * disconnect via {@link ClientPlayerNetworkEvent.LoggingOut} and
@@ -93,8 +92,7 @@ public final class BulletRenderManager {
     private final Map<Integer, BulletRenderObject> renderObjects = new HashMap<>();
 
     /**
-     * Per-bullet client-side snapshot projections keyed by bullet id
-     * (设计文档 §特性视觉钩子, line 1298).
+     * Per-bullet client-side snapshot projections keyed by bullet id.
      *
      * <p>Populated from {@link FullBulletEntry#snapshot()} when a render
      * object is created or fully updated, and evicted when the bullet is
@@ -106,8 +104,8 @@ public final class BulletRenderManager {
     private final Map<Integer, ClientBulletSnapshot> snapshots = new HashMap<>();
 
     /**
-     * Content-addressed style cache keyed by the server's stable style wire id
-     * (阶段 2 / 任务 2.3). Populated when a {@link FullBulletEntry} arrives with
+     * Content-addressed style cache keyed by the server's stable style wire id.
+     * Populated when a {@link FullBulletEntry} arrives with
      * a full {@link BulletStyleData} attached ({@code entry.style() != null});
      * subsequent entries for the same id reference the cached copy. Bullets
      * sharing one style id share the cached payload, so re-transmission of the
@@ -134,7 +132,7 @@ public final class BulletRenderManager {
 
     /**
      * Processes a {@link BulletS2CPacket}, reconciling the render-object map
-     * with the server's current bullet state (设计文档 §客户端创建).
+     * with the server's current bullet state.
      *
      * <p>When {@link BulletS2CPacket#forceFullSync()} is {@code true}, the
      * packet is applied as a <b>diff update</b> (see
@@ -258,14 +256,14 @@ public final class BulletRenderManager {
      * Creates a new {@link BulletRenderObject} from a full-data entry and
      * registers it in the map.
      *
-     * <p>The visual style is content-addressed (阶段 2 / 任务 2.3): the entry
+     * <p>The visual style is content-addressed: the entry
      * carries a {@code styleId} and, on first transmission, the full
      * {@link BulletStyleData} payload. The full payload is cached by id and
      * reused by any later entry referencing the same id. The
      * {@code renderScale}, composed tint and attach-layer list are read from
      * the resolved style payload.</p>
      *
-     * <p><b>Style-miss degradation (审查修复).</b> If the style payload is
+     * <p><b>Style-miss degradation.</b> If the style payload is
      * missing and not yet cached (a dropped first transmission), the bullet is
      * <em>skipped</em> — no render object is created — instead of throwing.
      * The server's periodic force-full-sync re-sends every style in full, which
@@ -333,7 +331,7 @@ public final class BulletRenderManager {
      * archives the old position as {@code prevPosition} for frame
      * interpolation.</p>
      *
-     * <p><b>Style-miss degradation (审查修复).</b> When the style payload is
+     * <p><b>Style-miss degradation.</b> When the style payload is
      * missing and not cached, the position/direction are still advanced (data
      * continues to be accurate) but the visual style is left as-is; the next
      * force-full-sync re-sends the full style to heal the cache. This mirrors
@@ -348,8 +346,8 @@ public final class BulletRenderManager {
         obj.updatePosition(new Vec3(entry.posX(), entry.posY(), entry.posZ()));
         obj.setDirection(new Vec3(entry.dirX(), entry.dirY(), entry.dirZ()));
         obj.setExtra(entry.extra());
-        // The snapshot is per-bullet data riding inline on the entry (审查
-        // E5): update it even when the visual style is temporarily missing.
+        // The snapshot is per-bullet data riding inline on the entry:
+        // update it even when the visual style is temporarily missing.
         snapshots.put(entry.bulletId(), entry.snapshot());
         BulletStyleData style = resolveStyle(entry);
         if (style == null) {
@@ -379,8 +377,8 @@ public final class BulletRenderManager {
      * it up by {@code styleId} otherwise.
      *
      * <p>The server attaches the full payload on the first transmission of a
-     * style id to this client (阶段 2 / 任务 2.3), and re-attaches it
-     * unconditionally on every force-full-sync (审查修复). A style-less entry
+     * style id to this client, and re-attaches it
+     * unconditionally on every force-full-sync. A style-less entry
      * whose id is not cached yet therefore indicates the first full-style
      * transmission was dropped. Rather than throwing (which would crash the
      * client), the caller degrades gracefully by skipping the bullet / leaving
@@ -432,7 +430,7 @@ public final class BulletRenderManager {
      * no bullet with that id is currently in flight.
      *
      * <p>Used by visual-tick hooks ({@code onVisualTick}) to adjust a bullet's
-     * appearance in-flight (设计文档 §客户端查询).</p>
+     * appearance in-flight.</p>
      *
      * @param bulletId the server-assigned bullet id
      * @return the render object, or {@code null}
@@ -444,8 +442,7 @@ public final class BulletRenderManager {
 
     /**
      * Returns the client-side snapshot projection for the given bullet id,
-     * or {@code null} if no bullet with that id is currently in flight
-     * (设计文档 §特性视觉钩子 — onVisualTick 快照参数).
+     * or {@code null} if no bullet with that id is currently in flight.
      *
      * <p>The returned snapshot carries the bullet's frozen stats/traits and
      * identity at the last full-sync point. It is the data source for

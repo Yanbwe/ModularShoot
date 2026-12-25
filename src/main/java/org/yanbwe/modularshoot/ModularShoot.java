@@ -29,6 +29,7 @@ public class ModularShoot {
     public static final DeferredRegister<CreativeModeTab> CREATIVE_MODE_TABS = DeferredRegister.create(Registries.CREATIVE_MODE_TAB, MODID);
 
     public ModularShoot(IEventBus modEventBus, ModContainer modContainer) {
+        org.yanbwe.modularshoot.apiimpl.ApiRuntimeImpl.install();
         ModularShootAttributes.ATTRIBUTES.register(modEventBus);
         ModularShootDataComponents.DATA_COMPONENTS.register(modEventBus);
         ModularShootAttachmentTypes.ATTACHMENT_TYPES.register(modEventBus);
@@ -38,7 +39,7 @@ public class ModularShoot {
         CREATIVE_MODE_TABS.register(modEventBus);
 
         // Common config (modularshoot-common.toml): server-side bullet-sync
-        // tuning (审查 O7).
+        // tuning.
         modContainer.registerConfig(ModConfig.Type.COMMON, ModularShootCommonConfig.SPEC);
 
         // Register plugin install handler on the game bus (Apotheosis pattern).

@@ -11,14 +11,13 @@ import org.yanbwe.modularshoot.state.StateWarnLogger;
 
 /**
  * Centralised graceful-degradation utilities for the case where a state
- * definition is missing from the {@code modularshoot:states} registry
- * (设计文档 §状态 ID 失效降级).
+ * definition is missing from the {@code modularshoot:states} registry.
  *
  * <p>When a datapack removes or renames a state definition, any values
  * previously written for that state id remain physically in storage (gun
  * NBT, player attachment, bullet snapshot) but the framework can no longer
  * serialise them as typed values. This class provides the three core
- * degradation primitives mandated by the design doc:</p>
+ * degradation primitives:</p>
  *
  * <ul>
  *   <li><b>Existence check</b> — {@link #isStateDefinitionMissing} reports

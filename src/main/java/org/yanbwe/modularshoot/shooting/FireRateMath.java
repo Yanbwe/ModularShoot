@@ -1,7 +1,7 @@
 package org.yanbwe.modularshoot.shooting;
 
 /**
- * Shared fire-rate interval maths (计划 §阶段 6 / 任务 6.4).
+ * Shared fire-rate interval maths.
  *
  * <p>Single source of truth for converting the {@code fire_rate} attribute
  * value (shots per second) into a minimum tick interval between two shots.
@@ -10,37 +10,65 @@ package org.yanbwe.modularshoot.shooting;
  * to {@link #computeInterval(double)} so the visual cadence predicted on the
  * client always matches the actual cadence the server enforces, with exactly
  * one formula to maintain.</p>
+ *
+ * <p>Only finite, strictly positive values are valid fire rates. Such values
+ * are accepted at definition load time and are the only ones that can ever
+ * release a shot at runtime; every other value (zero, negative, NaN, either
+ * infinity) is invalid and maps to {@link #NEVER} so a gun with such a value
+ * never fires.</p>
  */
 public final class FireRateMath {
 
     /** Vanilla tick rate (ticks per second), used to convert shots/s into a tick interval. */
     public static final int TICKS_PER_SECOND = 20;
 
+    /** Interval returned for invalid fire rates and for rates slower than one shot per {@code Integer.MAX_VALUE} ticks. */
+    public static final int NEVER = Integer.MAX_VALUE;
+
     private FireRateMath() {
     }
 
     /**
-     * Computes the fire-rate interval in ticks:
-     * {@code max(1, round(20 / fireRate))}.
+     * Returns whether {@code fireRate} is a valid fire-rate value: finite and
+     * strictly positive. {@code 5e-9} and {@code 1e-9} are valid (they are
+     * simply extremely slow); {@code 0}, negative values, {@code NaN} and both
+     * infinities are not.
      *
-     * <p>The minimum of {@code 1} tick ensures that even very high fire rates
-     * cannot fire more than once per tick. {@link Math#round(double)} returns
-     * a {@code long} which is narrowed to {@code int} after the {@code max}
-     * clamp; the result always fits because {@code fireRate} is positive.</p>
+     * @param fireRate the fire-rate value in shots per second
+     * @return {@code true} when the value is finite and {@code > 0}
+     */
+    public static boolean isValidFireRate(double fireRate) {
+        return Double.isFinite(fireRate) && fireRate > 0.0;
+    }
+
+    /**
+     * Computes the minimum interval in ticks between two shots:
+     * {@code clamp(ceil(20.0 / fireRate), 1, Integer.MAX_VALUE)}.
      *
-     * <p><b>Attribute range vs. effective fire rate (W18 fix).</b> The
-     * {@code fire_rate} attribute is registered with a clamp of {@code [0, 1024]},
-     * but the <em>effective</em> fire rate is bounded by the server tick rate
-     * of {@link #TICKS_PER_SECOND} ticks/s: any {@code fire_rate > TPS} yields
-     * {@code round(20 / fireRate) = 0}, which the {@code max(1, ...)} clamp
-     * raises to a 1-tick interval. A {@code fire_rate <= 0} is rejected earlier
-     * by the callers, so this method only ever sees positive values and always
-     * returns a well-defined {@code >= 1} interval.</p>
+     * <p>The division and ceiling happen in {@code double}/{@code long} before
+     * the clamp, so a tiny valid rate such as {@code 5e-9} yields
+     * {@link #NEVER} ({@code Integer.MAX_VALUE}) instead of wrapping around to
+     * a one-tick interval. Very high rates (for example {@code 1024}) yield
+     * the minimum interval of one tick. Invalid values also map to
+     * {@link #NEVER}; callers must additionally check
+     * {@link #isValidFireRate(double)} to distinguish "never fires" from a
+     * legitimate but astronomically slow rate.</p>
      *
-     * @param fireRate the fire-rate attribute value (shots per second); must be {@code > 0}
-     * @return the minimum number of ticks between two shots
+     * @param fireRate the fire-rate attribute value (shots per second)
+     * @return the minimum number of ticks between two shots, at least {@code 1}
      */
     public static int computeInterval(double fireRate) {
-        return Math.max(1, (int) Math.round(TICKS_PER_SECOND / fireRate));
+        if (!isValidFireRate(fireRate)) {
+            return NEVER;
+        }
+        double raw = TICKS_PER_SECOND / fireRate;
+        long ticks = (long) Math.ceil(raw);
+        if (ticks < 1L) {
+            ticks = 1L;
+        }
+        if (ticks > NEVER) {
+            ticks = NEVER;
+        }
+        return (int) ticks;
     }
 }

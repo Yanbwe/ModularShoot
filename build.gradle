@@ -3,6 +3,8 @@ plugins {
     id 'maven-publish'
     id 'net.neoforged.moddev' version '2.0.141'
     id 'idea'
+    id 'jacoco'
+    id 'checkstyle'
 }
 
 tasks.named('wrapper', Wrapper).configure {
@@ -26,8 +28,17 @@ sourceSets.main.resources {
     exclude("src/generated/**/.cache") // datagen cache files
 }
 
+// WP-02: the public API lives in its own source set. Its compile classpath
+// contains Minecraft/NeoForge but never the implementation output.
+sourceSets {
+    api
+    gametest
+}
+
 repositories {
-    // Add here additional repositories if required by some of the dependencies below.
+    // Checkstyle is resolved from Maven Central. Minecraft/NeoForge dependencies
+    // are supplied by ModDevGradle's own repositories.
+    mavenCentral()
 }
 
 base {
@@ -37,9 +48,22 @@ base {
 // Mojang ships Java 21 to end users in 1.21.1, so mods should target Java 21.
 java.toolchain.languageVersion = JavaLanguageVersion.of(21)
 
+// The published Java component ships the implementation jar, a sources jar
+// containing both api and main sources, and a Javadoc jar covering both.
+java {
+    withSourcesJar()
+    withJavadocJar()
+}
+
 neoForge {
     // Specify the version of NeoForge to use.
     version = project.neo_version
+
+    // Give the api source set the same Minecraft/NeoForge compile dependencies
+    // as main, without making main's output visible to it.
+    addModdingDependenciesTo(sourceSets.api)
+    // GameTests compile against Minecraft/NeoForge and the mod's own outputs.
+    addModdingDependenciesTo(sourceSets.gametest)
 
     parchment {
         mappingsVersion = project.parchment_mappings_version
@@ -70,6 +94,7 @@ neoForge {
         // The gametest system is also enabled by default for other run configs under the /test command.
         gameTestServer {
             type = "gameTestServer"
+            sourceSet = sourceSets.gametest
             systemProperty 'neoforge.enabledGameTestNamespaces', project.mod_id
         }
 
@@ -105,6 +130,8 @@ neoForge {
         // multi mod projects should define one per mod
         "${mod_id}" {
             sourceSet(sourceSets.main)
+            sourceSet(sourceSets.api)
+            sourceSet(sourceSets.gametest)
         }
     }
 }
@@ -121,6 +148,11 @@ configurations {
 }
 
 dependencies {
+    // main implements the contracts declared in api; api never sees main.
+    implementation sourceSets.api.output
+    // GameTests compile and run against the shipped API and implementation outputs.
+    gametestImplementation sourceSets.main.output
+    gametestImplementation sourceSets.api.output
     // Example optional mod dependency with JEI
     // The JEI API is declared for compile time use, while the full JEI artifact is used at runtime
     // compileOnly "mezz.jei:jei-${mc_version}-common-api:${jei_version}"
@@ -146,6 +178,27 @@ dependencies {
     // For more info:
     // http://www.gradle.org/docs/current/userguide/artifact_dependencies_tutorial.html
     // http://www.gradle.org/docs/current/userguide/dependency_management.html
+}
+
+// The single mod jar ships both the api contracts and the implementation.
+tasks.named('jar', Jar).configure {
+    from sourceSets.api.output
+}
+
+// Public documentation is generated from both source sets. Javadoc fails the
+// build on unresolved links or malformed markup; encoding is pinned so Windows
+// and Linux runners produce the same output.
+tasks.named('javadoc', Javadoc).configure {
+    source = sourceSets.main.allJava + sourceSets.api.allJava
+    classpath = sourceSets.main.compileClasspath + sourceSets.api.compileClasspath + sourceSets.main.output + sourceSets.api.output
+    options.encoding = 'UTF-8'
+    options.docEncoding = 'UTF-8'
+    options.charSet = 'UTF-8'
+    options.windowTitle = "${mod_name} ${mod_version} API"
+}
+
+tasks.named('sourcesJar', Jar).configure {
+    from sourceSets.api.allSource
 }
 
 // This block of code expands all declared replace properties in the specified resource targets.
@@ -178,21 +231,111 @@ publishing {
         register('mavenJava', MavenPublication) {
             from components.java
             artifactId = mod_id
-        }
-    }
-    repositories {
-        maven {
-            url "file://${project.projectDir}/repo"
-        }
-        maven {
-            name = "GitHubPackages"
-            url = "https://maven.pkg.github.com/Yanbwe/ModularShoot"
-            credentials {
-                username = project.findProperty("gpr.user") ?: System.getenv("GITHUB_ACTOR")
-                password = project.findProperty("gpr.key") ?: System.getenv("GITHUB_TOKEN")
+            pom {
+                name = mod_name
+                description = 'An attribute-driven, modular gun framework for Minecraft on NeoForge.'
+                url = 'https://github.com/Yanbwe/ModularShoot'
+                licenses {
+                    license {
+                        name = 'GNU General Public License v3.0'
+                        url = 'https://www.gnu.org/licenses/gpl-3.0.html'
+                    }
+                }
+                developers {
+                    developer {
+                        id = 'Yanbwe'
+                        name = 'Yanbwe'
+                        url = 'https://github.com/Yanbwe'
+                    }
+                }
+                scm {
+                    connection = 'scm:git:git://github.com/Yanbwe/ModularShoot.git'
+                    developerConnection = 'scm:git:ssh://git@github.com/Yanbwe/ModularShoot.git'
+                    url = 'https://github.com/Yanbwe/ModularShoot'
+                }
             }
         }
     }
+    repositories {
+        // Local file repository: ./gradlew publish writes here without needing
+        // any credentials. The directory is ignored by git.
+        maven {
+            name = 'localFile'
+            url = layout.projectDirectory.dir('repo')
+        }
+        // GitHub Packages is only configured when credentials are supplied, so
+        // a local ./gradlew publish never attempts to reach the network.
+        // Accepted sources: -Pgpr.user / -Pgpr.key (or ~/.gradle/gradle.properties),
+        // falling back to GITHUB_ACTOR / GITHUB_TOKEN in the environment.
+        def githubUser = providers.gradleProperty('gpr.user').orElse(providers.environmentVariable('GITHUB_ACTOR')).orNull
+        def githubKey = providers.gradleProperty('gpr.key').orElse(providers.environmentVariable('GITHUB_TOKEN')).orNull
+        if (githubUser && githubKey) {
+            maven {
+                name = 'GitHubPackages'
+                url = uri('https://maven.pkg.github.com/Yanbwe/ModularShoot')
+                credentials {
+                    username = githubUser
+                    password = githubKey
+                }
+            }
+        }
+    }
+}
+
+// Gradle's mavenLocal publication writes the artifacts and metadata but no
+// checksum sidecars. Generate the same four checksums as repository
+// publications so the local Maven repository is verifiable as well.
+tasks.matching { it.name.endsWith('PublicationToMavenLocal') }.configureEach { publishTask ->
+    def publicationGroupId = publishTask.publication.groupId
+    def publicationArtifactId = publishTask.publication.artifactId
+    def publicationVersion = publishTask.publication.version
+    doLast {
+        def repositoryDir = new File(System.getProperty('user.home'), '.m2/repository')
+        def versionDir = new File(repositoryDir,
+                "${publicationGroupId.replace('.', '/')}/${publicationArtifactId}/${publicationVersion}")
+        if (!versionDir.isDirectory()) {
+            throw new GradleException("Maven Local publication directory is missing: ${versionDir}")
+        }
+        def algorithms = ['MD5': 'md5', 'SHA-1': 'sha1', 'SHA-256': 'sha256', 'SHA-512': 'sha512']
+        versionDir.listFiles().findAll {
+            it.isFile() && !(it.name ==~ /.*\.(md5|sha1|sha256|sha512)$/)
+        }.each { publishedFile ->
+            algorithms.each { algorithm, extension ->
+                def digest = java.security.MessageDigest.getInstance(algorithm)
+                        .digest(publishedFile.bytes).encodeHex().toString()
+                new File(publishedFile.path + '.' + extension).setBytes(digest.getBytes('US-ASCII'))
+            }
+        }
+    }
+}
+
+// Checkstyle gates the shipped API and implementation sources as part of
+// `check`. The focused hygiene ruleset avoids a wholesale reformat, so behavior
+// changes stay easy to review. The pre-existing test and GameTest sources are
+// outside this gate and keep their own style.
+checkstyle {
+    toolVersion = '10.21.4'
+    configFile = rootProject.file('.github/checkstyle/checkstyle.xml')
+    ignoreFailures = false
+    maxWarnings = 0
+}
+
+tasks.withType(Checkstyle).configureEach {
+    reports {
+        xml.required = true
+        html.required = true
+    }
+}
+
+// The Checkstyle plugin creates a task for every source set. Only the shipped
+// API and implementation are in scope for this hygiene gate; leaving test
+// sources out avoids forcing unrelated fixture rewrites into this release.
+tasks.named('checkstyleTest') { enabled = false }
+tasks.named('checkstyleGametest') { enabled = false }
+
+tasks.named('check') {
+    dependsOn tasks.named('checkstyleMain'), tasks.named('checkstyleApi')
+    finalizedBy tasks.named('jacocoTestReport')
 }
 
 tasks.withType(JavaCompile).configureEach {
@@ -207,7 +350,40 @@ idea {
     }
 }
 
-// Run JUnit 5 tests via the JUnit Platform.
+// Run JUnit 5 tests via the JUnit Platform. Each test class gets a fresh JVM:
+// several suites bootstrap Minecraft's global registries and Java API bindings,
+// so sharing a worker would make results depend on execution order.
 tasks.named('test') {
     useJUnitPlatform()
+    forkEvery = 1
+    maxParallelForks = Math.max(1, Math.min(4, Runtime.runtime.availableProcessors().intdiv(2)))
+    testLogging {
+        events 'failed', 'skipped'
+        exceptionFormat = 'full'
+        showExceptions = true
+        showCauses = true
+        showStackTraces = true
+    }
+}
+
+// WP-07: generate JaCoCo XML/HTML coverage for the implementation and API
+// source sets. No threshold is enforced here; coverage complements, not
+// replaces, the behavior tests and GameTests.
+jacoco {
+    toolVersion = '0.8.12'
+}
+
+tasks.named('jacocoTestReport', JacocoReport) {
+    dependsOn tasks.named('test')
+    classDirectories.setFrom(files(
+            sourceSets.main.output.classesDirs,
+            sourceSets.api.output.classesDirs))
+    sourceDirectories.setFrom(files(
+            sourceSets.main.allJava.srcDirs,
+            sourceSets.api.allJava.srcDirs))
+    reports {
+        xml.required = true
+        html.required = true
+        csv.required = false
+    }
 }

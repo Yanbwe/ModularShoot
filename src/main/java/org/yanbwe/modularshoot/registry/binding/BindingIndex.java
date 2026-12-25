@@ -17,17 +17,14 @@ import org.yanbwe.modularshoot.datapack.RegistrationCoordinator;
 
 /**
  * Shared dual-channel (Java API + datapack) binding index used by
- * {@link GunItemBindingRegistry} and {@link PluginItemBindingRegistry}
- * (审查 O3 — 两套逐行重复的索引实现收敛为一个泛型容器).
+ * {@link GunItemBindingRegistry} and {@link PluginItemBindingRegistry}.
  *
  * <p>Query results are served from O(1) reverse indexes (bound item id &rarr;
  * winning binding): the Java-API channel maintains one incrementally
  * (rebuilding the affected item id on every registration, so re-registering
- * a key against a different item never leaves a stale reverse entry, 审查
- * R5), and the datapack channel builds a per-registry-instance index on
+ * a key against a different item never leaves a stale reverse entry), and the datapack channel builds a per-registry-instance index on
  * first query. Within each channel, multiple bindings for the same item id
- * resolve to the <b>lexicographically smallest entry key</b> (设计规格
- * 物品绑定系统 §3.2); across channels the Java-API binding wins.</p>
+ * resolve to the <b>lexicographically smallest entry key</b>; across channels the Java-API binding wins.</p>
  *
  * @param <T> the binding record type ({@link GunItemBinding} or
  *            {@link PluginItemBinding})
@@ -55,7 +52,7 @@ final class BindingIndex<T> {
     /**
      * Registers a binding via the Java API, keeping the reverse index in
      * lock-step and marking the key with the registration coordinator so
-     * datapack loads cannot override it (设计文档 §注册冲突与覆盖).
+     * datapack loads cannot override it.
      *
      * @param key     the binding's entry key
      * @param binding the binding to register
@@ -66,7 +63,7 @@ final class BindingIndex<T> {
         T previous = javaApiBindings.put(key, binding);
         // Rebuild the affected item ids from the current store instead of a
         // point-update: this also repairs the stale entry left behind when a
-        // re-registration moves a key to a different item id (审查 R5).
+        // re-registration moves a key to a different item id.
         reindexItem(itemIdOf.apply(binding));
         if (previous != null && !itemIdOf.apply(previous).equals(itemIdOf.apply(binding))) {
             reindexItem(itemIdOf.apply(previous));
@@ -89,9 +86,19 @@ final class BindingIndex<T> {
         }
     }
 
-    /** Returns an unmodifiable view of the Java-API store. */
+    boolean unregister(ResourceLocation key, T expected) {
+        T current = javaApiBindings.get(key);
+        if (current != expected) {
+            return false;
+        }
+        javaApiBindings.remove(key);
+        reindexItem(itemIdOf.apply(expected));
+        return true;
+    }
+
+    /** Returns an immutable snapshot of the Java-API store. */
     Map<ResourceLocation, T> javaApiBindings() {
-        return Collections.unmodifiableMap(javaApiBindings);
+        return Map.copyOf(javaApiBindings);
     }
 
     /**
@@ -124,8 +131,8 @@ final class BindingIndex<T> {
     /**
      * Builds the reverse index {@code item id &rarr; winning binding} from a
      * plain entries map (entry key &rarr; binding). When multiple entries
-     * bind the same item id, the lexicographically smallest key wins
-     * (设计规格 物品绑定系统 §3.2). Pure function for unit testing.
+     * bind the same item id, the lexicographically smallest key wins.
+     * Pure function for unit testing.
      *
      * @param entries  the entries to index (entry key &rarr; binding)
      * @param itemIdOf binding &rarr; bound item id accessor
@@ -145,7 +152,7 @@ final class BindingIndex<T> {
 
     /**
      * Finds the binding for an item id in a plain entries map; the
-     * lexicographically smallest key wins (设计规格 §3.2). Pure function for
+     * lexicographically smallest key wins. Pure function for
      * unit testing.
      *
      * @param entries  the entries to scan

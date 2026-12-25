@@ -12,7 +12,7 @@ import org.yanbwe.modularshoot.registry.gun.BulletStyle;
 
 /**
  * Chainable builder for {@link BulletSnapshot} instances of the
- * independent-firing flow (设计文档 §独立发射 / §独立发射的快照字段约定).
+ * independent-firing flow.
  *
  * <p>Independent firing is the non-player-source path (turret, trap, boss
  * attack, scripted scenario, ...): the snapshot is built by hand instead of
@@ -35,8 +35,7 @@ import org.yanbwe.modularshoot.registry.gun.BulletStyle;
  *
  * <p><b>Damage type:</b> {@link #build()} allows the damage type to be
  * unset — the snapshot then carries {@code null} (valid; the firing boundary
- * patches it in, see {@link #build(RegistryAccess)} and the
- * {@code ModularShootAPI#fireBullet} facade). Use
+ * patches it in, see {@link #build(RegistryAccess)}). Use
  * {@link #build(RegistryAccess)} when a runtime registry view is on hand to
  * fill in the framework default
  * ({@link ModularShootDamageTypes#holderOrThrow}) automatically.</p>
@@ -47,10 +46,9 @@ import org.yanbwe.modularshoot.registry.gun.BulletStyle;
  * the server-side compose step
  * ({@link org.yanbwe.modularshoot.bullet.VisualCompositionService}) reads as
  * the bullet's visual base/stacking modifiers when no firing gun contributes a
- * style (design doc: variant style override is the declared entry point for
- * non-gun visual sources).</p>
+ * style.</p>
  */
-public final class BulletSnapshotBuilder {
+public final class BulletSnapshotBuilder implements org.yanbwe.modularshoot.api.BulletSnapshotBuilder {
 
     private final Map<ResourceLocation, Double> stats = new HashMap<>();
     private final Map<ResourceLocation, Boolean> traits = new HashMap<>();
@@ -86,7 +84,7 @@ public final class BulletSnapshotBuilder {
 
     /**
      * Sets (or overwrites) a per-bullet working-memory value for the given
-     * state id (设计文档 §三层归属 per-bullet).
+     * state id.
      *
      * <p>These values seed the bullet's {@code state} map (initial
      * {@code BulletS2CPacket} carryover); they are <em>not</em> part of the
@@ -113,7 +111,7 @@ public final class BulletSnapshotBuilder {
      * resolved from the snapshot (always the case for independent firing,
      * since {@code gunId}/{@code gunInstanceUuid} are {@code null}):
      * {@code base} contributes the visual base, {@code modifiers} stack in
-     * declared order (设计规格 §3.1 / §3.4). The override is never serialized
+     * declared order. The override is never serialized
      * to the client.</p>
      *
      * @param style the visual style to attach; must not be {@code null}
@@ -143,7 +141,7 @@ public final class BulletSnapshotBuilder {
      *
      * <p>Per the independent-firing convention the snapshot is constructed
      * with {@code shooter = null}, {@code gunId = null} and
-     * {@code gunInstanceUuid = null} (设计文档 §独立发射的快照字段约定). The
+     * {@code gunInstanceUuid = null}. The
      * damage type may be {@code null} when unset; use
      * {@link #build(RegistryAccess)} to fill in the framework default
      * automatically. When {@link #style(BulletStyle)} was called, the style is

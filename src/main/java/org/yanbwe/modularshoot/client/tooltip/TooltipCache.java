@@ -15,7 +15,7 @@ import net.minecraft.network.chat.Component;
  * {@code TooltipCacheKey -> List<Component>} with a small capacity and
  * access-order LRU eviction.</p>
  *
- * <p><b>Immutable values (审查 Low fix):</b> results are stored (and returned)
+ * <p><b>Immutable values:</b> results are stored (and returned)
  * as unmodifiable lists via {@link List#copyOf}. A cached {@code List<Component>}
  * is shared across frames and callers, so it must not be mutated; callers that
  * want to extend the returned lines (e.g. appending to a tooltip) must copy it
@@ -54,7 +54,7 @@ public final class TooltipCache {
         }
         List<Component> built = compute.get();
         // Snapshot into an immutable list so a shared cached value can never be
-        // mutated by a later caller (审查 Low fix). Empty lists are cacheable.
+        // mutated by a later caller. Empty lists are cacheable.
         List<Component> immutable = built == null ? List.of() : List.copyOf(built);
         entries.put(key, immutable);
         evictIfNeeded();

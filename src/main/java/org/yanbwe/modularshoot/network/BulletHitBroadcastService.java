@@ -6,12 +6,13 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
 import org.yanbwe.modularshoot.ModularShoot;
-import org.yanbwe.modularshoot.bullet.BulletHitSoundResolver;
 import org.yanbwe.modularshoot.bullet.BulletRecord;
+import org.yanbwe.modularshoot.registry.gun.GunRegistry;
 
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
@@ -26,8 +27,7 @@ import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
 
 /**
- * Server-side hit-broadcast utility with per-tick batching (阶段 2 / 任务 2.4
- * 命中广播聚合).
+ * Server-side hit-broadcast utility with per-tick batching.
  *
  * <p>Previously each hit immediately built a {@link BulletHitS2CPacket} and
  * called {@link PacketDistributor#sendToPlayersNear} once &mdash; O(hits)
@@ -70,25 +70,32 @@ public final class BulletHitBroadcastService {
      * defers distribution until the tick-end flush in {@link #flushAll}. The
      * packet's {@code soundId} is resolved eagerly (at hit time) from the
      * firing gun definition's {@code sounds} slots via
-     * {@link BulletHitSoundResolver} — entity hits read {@code hit_entity},
+     * {@link HitFeedbackSoundResolver} — entity hits read {@code hit_entity},
      * block hits read {@code hit_block}, pierce hits read
-     * {@code hit_pierce}. When a slot is not configured the value is
-     * {@code null}, and clients play no sound (silent impact).</p>
+     * {@code hit_pierce} and fall back to the underlying entity/block slot
+     * when no pierce sound is configured. When even the fallback is not
+     * configured the value is {@code null}, and clients play no sound.</p>
      *
      * @param level       the server level in which the hit occurred
      * @param bullet      the bullet that hit; its id, snapshot and gun
      *                    definition drive the broadcast and sound resolution
      * @param hitPos      the exact world-space hit position
-     * @param hitType     kind of hit (ENTITY / BLOCK / PIERCE)
+     * @param hitType     kind of hit (ENTITY / BLOCK / PIERCE); penetrating
+     *                    hits are reported as {@code PIERCE}
      * @param hitEntityId network id of the hit entity, or
      *                    {@link BulletHitS2CPacket#NO_ENTITY} ({@code -1})
      *                    when the hit is not an entity
+     * @param kill        whether the hit killed the entity; only entity hits
+     *                    can be lethal
      */
     public static void broadcastHit(ServerLevel level, BulletRecord bullet, Vec3 hitPos,
-                                    BulletHitS2CPacket.HitType hitType, int hitEntityId) {
-        ResourceLocation soundId = BulletHitSoundResolver.resolve(bullet, level, hitType).orElse(null);
+                                    BulletHitS2CPacket.HitType hitType, int hitEntityId, boolean kill) {
+        ResourceLocation soundId = Optional.ofNullable(bullet.getSnapshot().getGunId())
+                .flatMap(gunId -> GunRegistry.getGun(level, gunId))
+                .flatMap(definition -> HitFeedbackSoundResolver.resolve(definition, hitType, hitEntityId))
+                .orElse(null);
         BulletHitS2CPacket packet = new BulletHitS2CPacket(
-                bullet.getBulletId(), hitPos.x, hitPos.y, hitPos.z, hitType, hitEntityId, soundId);
+                bullet.getBulletId(), hitPos.x, hitPos.y, hitPos.z, hitType, hitEntityId, soundId, kill);
         PENDING.computeIfAbsent(level, k -> new ArrayList<>()).add(packet);
     }
 
@@ -110,8 +117,7 @@ public final class BulletHitBroadcastService {
      *
      * <p>After flushing, any {@link #PENDING} key whose level is no longer
      * loaded (a dimension unloaded while hits were still queued) is pruned so
-     * a static map never retains state for unloaded levels (review fix:
-     * PENDING 静态 Map 残留已卸载维度).</p>
+     * the static map never retains state for unloaded levels.</p>
      *
      * @param server the server whose levels should be flushed
      */
@@ -137,8 +143,7 @@ public final class BulletHitBroadcastService {
      * eligible, mirroring the previous {@link PacketDistributor#sendToPlayersNear}
      * which broadcast through {@code PlayerList#broadcast} against
      * {@code level.dimension()}. Players in other dimensions, even if their
-     * coordinates would be within radius, never receive this level's hits
-     * (review fix: flush 跨维度误发).</p>
+     * coordinates would be within radius, never receive this level's hits.</p>
      *
      * @param level the server level whose pending hits to distribute
      */

@@ -2,7 +2,7 @@ package org.yanbwe.modularshoot.client.render;
 
 /**
  * Pure distance→opacity curve for the near-camera bullet translucency
- * feature (系统七 §近相机距离透明度).
+ * feature.
  *
  * <p>Bullets flying close to the camera are drawn semi-transparent so they
  * do not occlude the player's view. The opacity ramps from a configurable
@@ -13,7 +13,7 @@ package org.yanbwe.modularshoot.client.render;
  *
  * <p>The function is a pure mathematical mapping — no Minecraft state — so
  * it is unit-tested directly and may be reused anywhere the caller has the
- * camera and bullet positions (design document §渲染流程). The caller
+ * camera and bullet positions. The caller
  * supplies the <em>squared</em> distance (the form {@code Vec3.distanceToSqr}
  * returns) to avoid an extra square root where the caller already holds it;
  * the curve itself still operates on the linear distance.</p>

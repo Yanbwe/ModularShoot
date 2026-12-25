@@ -11,8 +11,7 @@ import org.jetbrains.annotations.Nullable;
 import org.yanbwe.modularshoot.bullet.BulletRecord;
 
 /**
- * Applies finalised bullet damage to a hit entity
- * (设计文档 §伤害应用机制 — 清零无敌帧 + 正常 hurt + DamageSource 构造).
+ * Applies finalised bullet damage to a hit entity.
  *
  * <p>The framework deliberately <b>does not</b> bypass the vanilla damage
  * pipeline. Instead it clears the target's invulnerability cooldown and then
@@ -23,13 +22,11 @@ import org.yanbwe.modularshoot.bullet.BulletRecord;
  * all run exactly as for any vanilla damage source. This keeps bullets
  * compatible with third-party damage-recording and RPG-stat mods while still
  * letting penetrating rounds strike successive targets without being blocked
- * by the 10-tick invulnerability window (设计文档 §为何不直接调用
- * actuallyHurt).</p>
+ * by the 10-tick invulnerability window.</p>
  *
  * <h2>DamageSource attacker construction</h2>
  * <p>The {@link DamageSource} is built from the bullet snapshot's
- * {@code damageType} and shooter identity per the design rules
- * (设计文档 §DamageSource 攻击者构造):</p>
+ * {@code damageType} and shooter identity per the design rules:</p>
  * <ul>
  *   <li><b>shooter resolves to an online entity</b> (player or mob) — that
  *       entity becomes the {@code causingEntity}; death messages read
@@ -47,7 +44,7 @@ import org.yanbwe.modularshoot.bullet.BulletRecord;
  * logic (which keys off the direct entity's facing) does not engage, so
  * bullets are <b>not</b> blocked by shields by default. Mods that want
  * tactical shields should handle this in a damage processor or a
- * {@code LivingShieldBlockEvent} listener (设计文档 §盾牌格挡).</p>
+ * {@code LivingShieldBlockEvent} listener.</p>
  *
  * <h2>Knockback contract</h2>
  * <p>This {@code DamageSource} has neither a {@code directEntity} (the bullet
@@ -59,7 +56,7 @@ import org.yanbwe.modularshoot.bullet.BulletRecord;
  * bug. To keep bullet behaviour fully deterministic, the framework ships the
  * data-pack tag file {@code data/minecraft/tags/damage_type/no_knockback.json}
  * listing {@code modularshoot:bullet_damage}, which makes vanilla skip the
- * knockback branch entirely (设计文档 §伤害应用机制 — 击退约定).</p>
+ * knockback branch entirely.</p>
  *
  * <p><b>Custom damage types.</b> Trait hooks and integration mods may swap
  * {@code BulletSnapshot.damageType} onto any registered damage type. A custom
@@ -80,7 +77,7 @@ public final class DamageApplier {
      * Applies bullet damage to the given target using the vanilla
      * {@code hurt()} flow.
      *
-     * <p>Steps (设计文档 §伤害应用机制):</p>
+     * <p>Steps:</p>
      * <ol>
      *   <li>Clear the target's invulnerability cooldown so the subsequent
      *       {@code hurt()} is not skipped due to {@code invulnerableTime > 0}.</li>
@@ -101,15 +98,13 @@ public final class DamageApplier {
         // negative value would have undefined behaviour in vanilla hurt()
         // (negative damage is handled inconsistently across versions and may
         // heal the target or trigger unexpected event paths). Guard against
-        // it explicitly so the contract "applyDamage never heals" holds
-        // (W17 fix, 设计文档 §伤害应用机制 — 防御性编程).
+        // it explicitly so the contract "applyDamage never heals" holds.
         float safeDamage = (float) Math.max(0.0, finalDamage);
         target.hurt(damageSource, safeDamage);
     }
 
     /**
-     * Resets the target's invulnerability cooldown to zero
-     * (设计文档 §伤害应用机制 步骤 1).
+     * Resets the target's invulnerability cooldown to zero.
      *
      * <p>{@link Entity#invulnerableTime} is the public tick counter that
      * {@code LivingEntity.hurt()} checks to skip repeated damage within the
@@ -128,7 +123,7 @@ public final class DamageApplier {
 
     /**
      * Builds the {@link DamageSource} for a bullet hit from the snapshot's
-     * damage type and shooter identity (设计文档 §DamageSource 攻击者构造).
+     * damage type and shooter identity.
      *
      * <p>The {@code damageType} holder is taken verbatim from the snapshot so
      * that trait hooks which swap the damage type in-flight are honoured. The
@@ -136,7 +131,7 @@ public final class DamageApplier {
      * fails (offline / unloaded / {@code null}) an attacker-less source is
      * produced so death messages degrade gracefully.</p>
      *
-     * <p><b>Shooter source consistency (W12 fix).</b> The shooter uuid is read
+     * <p><b>Shooter source consistency.</b> The shooter uuid is read
      * from {@link BulletRecord#getShooter()} — the runtime authoritative
      * field — <em>not</em> from {@code bullet.getSnapshot().getShooter()}.
      * This matches {@link CollisionDetector#isSkippableEntity}, which also
@@ -162,13 +157,12 @@ public final class DamageApplier {
         }
         // directEntity = null: the bullet is not a vanilla entity, so vanilla
         // shield-block / projectile-knockback logic keyed on the direct entity
-        // does not engage (设计文档 §盾牌格挡). causingEntity = shooter.
+        // does not engage. causingEntity = shooter.
         return new DamageSource(damageType, null, shooter);
     }
 
     /**
-     * Resolves a shooter uuid to a currently-loaded entity
-     * (设计文档 §DamageSource 攻击者构造 — 在线/离线/null 三态).
+     * Resolves a shooter uuid to a currently-loaded entity.
      *
      * <p>Lookup order:</p>
      * <ol>

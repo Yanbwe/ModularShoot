@@ -20,7 +20,7 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
-import net.neoforged.neoforge.registries.DeferredHolder;
+import org.yanbwe.modularshoot.support.TestRegistryAccess;
 import org.junit.jupiter.api.Test;
 import org.yanbwe.modularshoot.component.GunData;
 import org.yanbwe.modularshoot.component.ModularShootDataComponents;
@@ -59,39 +59,10 @@ class TraitMergeCacheTest {
     private static final ResourceLocation TRAIT = ResourceLocation.parse("modularshoot:auto_fire");
 
     static {
-        net.neoforged.fml.loading.LoadingModList.of(
-                List.of(), List.of(), List.of(), List.of(), Map.of());
-        net.minecraft.SharedConstants.setVersion(net.minecraft.DetectedVersion.BUILT_IN);
-        net.minecraft.server.Bootstrap.bootStrap();
+        TestRegistryAccess.create();
+        TestRegistryAccess.ensureComponentsRegistered();
     }
 
-    private static boolean bindGunDataHolder() {
-        try {
-            Field holderField = DeferredHolder.class.getDeclaredField("holder");
-            holderField.setAccessible(true);
-            DataComponentType<GunData> gunType = new DataComponentType.Builder<GunData>()
-                    .persistent(GunData.CODEC).build();
-            holderField.set(ModularShootDataComponents.GUN_DATA, Holder.direct(gunType));
-            return true;
-        } catch (Exception e) {
-            System.err.println("[TraitMergeCacheTest] DeferredHolder bind failed: " + e);
-            return false;
-        }
-    }
-
-    private static final boolean GUN_DATA_BOUND = bindGunDataHolder();
-
-    /**
-     * Fails fast when the {@code GUN_DATA} reflection bind did not succeed,
-     * instead of silently skipping the component-dependent assertions (which
-     * would let the cache invariant pass untested).
-     */
-    private static void requireGunDataBound() {
-        if (!GUN_DATA_BOUND) {
-            org.junit.jupiter.api.Assertions.fail(
-                    "GUN_DATA DeferredHolder 未绑定，无法验证缓存不变量（见类 javadoc 桥接说明）");
-        }
-    }
 
     // ---- Counting infrastructure ------------------------------------------
 
@@ -163,7 +134,6 @@ class TraitMergeCacheTest {
 
     @Test
     void sameGunDataAndRegistryReturnsCachedResultWithoutPluginRescans() {
-        requireGunDataBound();
         MappedRegistry<PluginDefinition> pluginRegistry = new MappedRegistry<>(
                 ModularShootRegistries.PLUGINS_KEY, Lifecycle.stable());
         Registry.register(pluginRegistry, PLUGIN_A,
@@ -194,7 +164,6 @@ class TraitMergeCacheTest {
 
     @Test
     void modifierVersionChangeInvalidatesTraitCache() {
-        requireGunDataBound();
         MappedRegistry<PluginDefinition> pluginRegistry = new MappedRegistry<>(
                 ModularShootRegistries.PLUGINS_KEY, Lifecycle.stable());
         Registry.register(pluginRegistry, PLUGIN_A,

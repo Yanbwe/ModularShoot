@@ -4,7 +4,7 @@ import java.util.Optional;
 import net.minecraft.resources.ResourceLocation;
 
 /**
- * 枪械定义音效槽位读取工具（设计文档 §音效系统 — 数据驱动音效）。
+ * 枪械定义音效槽位读取工具。
  *
  * <p>枪械定义的 {@code sounds} 字段是"槽位名 → 音效 ID"映射（如
  * {@code "shoot": "minecraft:entity.firework_rocket.launch"}）。本工具提供

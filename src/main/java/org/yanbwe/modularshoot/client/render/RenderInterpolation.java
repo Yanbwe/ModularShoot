@@ -4,26 +4,19 @@ import net.minecraft.world.phys.Vec3;
 import org.joml.Vector3d;
 
 /**
- * Pure-function interpolation utilities for bullet rendering
- * (设计文档 §位置插值).
+ * Pure-function interpolation utilities for bullet rendering.
  *
  * <p>These helpers smooth the visual position of high-speed bullets across
  * render frames. The server syncs bullet positions once per tick; the client
- * renders many frames per tick. By linearly interpolating between the
- * previous-tick position and the current-tick position using the renderer's
- * {@code partialTick} (0 &rarr; 1 within a tick), the bullet appears to move
- * smoothly instead of snapping forward once per tick.</p>
- *
- * <p><strong>回弹修复（time-based interpolation）。</strong> The original
- * scheme advanced the interpolation pair (prevPosition → position) on packet
- * arrival — the server-tick clock — while the render factor came from the
- * client's {@code partialTick}, which resets at every <em>client</em> tick.
- * The two clocks drift, so a client tick that processed zero packets replayed
- * the stale pair from {@code partialTick = 0}: the bullet visually bounced
- * backward one server step. {@link #interpolationFactor} drives the factor
- * from the wall-clock time since the pair was last advanced, so the factor
- * only ever grows toward 1 and never resets while the pair is stale — the
- * bullet holds at its current position instead of bouncing back.</p>
+ * renders many frames per tick. The interpolation pair (prevPosition →
+ * position) advances on packet arrival — the server-tick clock — while the
+ * render factor must not follow the client's {@code partialTick}, which resets
+ * at every <em>client</em> tick. The two clocks drift, so a client tick that
+ * processed zero packets would replay the stale pair from
+ * {@code partialTick = 0} and make the bullet visually bounce backward.
+ * {@link #interpolationFactor} instead drives the factor from wall-clock time
+ * since the pair was last advanced: it only grows toward 1 and never resets
+ * while the pair is stale, so the bullet holds at its current position.</p>
  *
  * <p>All methods are pure: same inputs always produce the same output, with
  * no side effects. The class is not instantiable.</p>
@@ -39,7 +32,7 @@ public final class RenderInterpolation {
 
     /**
      * Computes the time-based interpolation factor for a position segment
-     * (回弹修复).
+     *.
      *
      * <p>The segment spans {@code lastUpdateMillis} (when the interpolation
      * pair was last advanced by a sync packet) to
@@ -75,7 +68,7 @@ public final class RenderInterpolation {
 
     /**
      * Interpolates between two world positions using the renderer's partial
-     * tick (设计文档 §位置插值).
+     * tick.
      *
      * <p>At {@code partialTick = 0} the result is {@code prev}; at
      * {@code partialTick = 1} the result is {@code current}; values in
@@ -96,7 +89,7 @@ public final class RenderInterpolation {
      * the same linear blend but writes the three components into the caller's
      * reusable {@code out} (a JOML {@link Vector3d}) and returns it, avoiding
      * the per-frame per-bullet {@link Vec3} allocation of {@code Vec3.lerp}
-     * (审查优化: 渲染热路径对象复用).
+     * (渲染热路径对象复用).
      *
      * <p>The render thread is single-threaded and the result is consumed
      * synchronously, so the caller may keep one reusable {@code out} and pass

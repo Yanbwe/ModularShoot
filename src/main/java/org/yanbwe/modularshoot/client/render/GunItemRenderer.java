@@ -19,7 +19,7 @@ import net.minecraft.world.item.ItemStack;
 import net.neoforged.neoforge.client.extensions.common.IClientItemExtensions;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Vector4f;
-import org.yanbwe.modularshoot.ModularShootAPI;
+import org.yanbwe.modularshoot.api.ModularShootAPI;
 import org.yanbwe.modularshoot.client.ClientGunDataStore;
 import org.yanbwe.modularshoot.client.PlayerShootStateManager;
 import org.yanbwe.modularshoot.component.GunData;
@@ -75,7 +75,7 @@ import org.yanbwe.modularshoot.registry.gun.TextureScaleMode;
  * require injecting overrides into the model baking pipeline. The BEWR
  * entry point plus the {@link #RENDERING_PLAYER_UUID} ThreadLocal provides
  * clean access to the external state for both first-person (local player)
- * and third-person (remote player) rendering (设计文档 §渲染器).</p>
+ * and third-person (remote player) rendering.</p>
  *
  * <p>Content authors therefore only need to supply PNG textures — no model
  * JSONs, no baked-model conventions. When a texture is missing, the
@@ -86,8 +86,7 @@ import org.yanbwe.modularshoot.registry.gun.TextureScaleMode;
  * <p>The vanilla pipeline calls {@code renderByItem} for both first-person
  * (held in hand) and third-person (on the player model) contexts. Both paths
  * use the same texture-resolution logic. In first person the held gun
- * additionally plays a short per-shot <em>recoil kick</em> (设计文档 §第一人称
- * 射击后坐): at the moment a shot fires, the pose is displaced by
+ * additionally plays a short per-shot <em>recoil kick</em>: at the moment a shot fires, the pose is displaced by
  * {@link FirstPersonRecoilKick} — pushed back into the screen with the
  * muzzle rising — driven by the same per-shot animation timer as the
  * third-person arm pose and the {@code per_shot} shoot-texture mode, so all
@@ -168,7 +167,7 @@ public final class GunItemRenderer extends BlockEntityWithoutLevelRenderer imple
     @Override
     public void onResourceManagerReload(ResourceManager resourceManager) {
         DynamicGunTextureCache.getInstance().clear();
-        // 审查修复: F3+T / 世界加载时同步清空 overlay 渲染数据缓存，避免
+        // F3+T / 世界加载时同步清空 overlay 渲染数据缓存，避免
         // 旧定义对象在 DynamicGunTextureCache 已重建后仍被命中（缓存失效
         // 策略不一致）。
         PluginOverlayCompositor.clearCache();
@@ -240,7 +239,8 @@ public final class GunItemRenderer extends BlockEntityWithoutLevelRenderer imple
             return;
         }
 
-        GunDefinition gunDef = ModularShootAPI.getGunDefinition(minecraft.level.registryAccess(), gunId).orElse(null);
+        GunDefinition gunDef = ModularShootAPI.getGunDefinition(minecraft.level.registryAccess(), gunId)
+                .map(org.yanbwe.modularshoot.api.GunView::definition).orElse(null);
         if (gunDef == null) {
             DynamicItemModelRenderer.renderMissing(stack, context, poseStack, bufferSource, light, overlay);
             return;
@@ -277,7 +277,7 @@ public final class GunItemRenderer extends BlockEntityWithoutLevelRenderer imple
 
         // First-person recoil kick: at the shot tick the held gun visibly
         // kicks — pushed back into the screen with the muzzle rising — then
-        // settles within a few ticks (设计文档 §第一人称射击后坐). Driven by the
+        // settles within a few ticks. Driven by the
         // same per-shot shootAnimTimer as the third-person arm pose and the
         // per_shot texture mode, so the kick pulses per accepted shot. Only
         // the local player's main-hand stack in a first-person context is
@@ -285,9 +285,7 @@ public final class GunItemRenderer extends BlockEntityWithoutLevelRenderer imple
         // +X is the screen's right, +Y up, and +Z points toward the viewer,
         // so the kick translates along -Z (push back into the screen) and
         // rotates around +X (the screen's left-right horizontal axis, muzzle
-        // rise toward the viewer) — see FirstPersonRecoilKick (0.1.5 review
-        // fix: the former +X translation / +Z rotation pressed the muzzle
-        // down in the camera frame and was corrected).
+        // rise toward the viewer) — see FirstPersonRecoilKick.
         if (context.firstPerson() && isLocalMainHandStack(stack)) {
             FirstPersonRecoilKick.Kick kick = FirstPersonRecoilKick.compute(
                     PlayerShootStateManager.getInstance().getAnimTimer(minecraft.player.getUUID()));
@@ -347,7 +345,7 @@ public final class GunItemRenderer extends BlockEntityWithoutLevelRenderer imple
      * hotbar switch the store may still hold the <em>previous</em> slot's
      * snapshot for a few ticks until the server's new sync arrives, and
      * without the slot match the new gun would render the previous gun's
-     * plugin overlays and outlines (描边污染修复). When any condition fails
+     * plugin overlays and outlines. When any condition fails
      * the caller falls back to the stack's own {@code gun_data} component —
      * the correct data source for inventory GUI slots, dropped items and
      * remote players' guns.</p>

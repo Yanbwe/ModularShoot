@@ -1,11 +1,14 @@
 package org.yanbwe.modularshoot.network;
 
+import org.yanbwe.modularshoot.config.ModularShootCommonConfig;
+import org.yanbwe.modularshoot.extension.RateLimitedLogger;
 import org.yanbwe.modularshoot.ModularShoot;
 import org.yanbwe.modularshoot.api.event.ActionEvent;
 import org.yanbwe.modularshoot.client.ClientPayloadHandlers;
 import org.yanbwe.modularshoot.shooting.ShootPacketHandler;
 import org.yanbwe.modularshoot.util.GunRecognition;
 
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.ItemStack;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -37,30 +40,17 @@ import net.neoforged.neoforge.network.registration.PayloadRegistrar;
  * executes on the main game thread by default, so handlers below may safely
  * touch world/player state without {@link IPayloadContext#enqueueWork(Runnable)}.</p>
  *
- * <p><b>Client handler bundling — intentional deviation from 计划步骤 2
- * (任务 6.2):</b> this common class directly imports
+ * <p><b>Client handler bundling:</b> this common class directly imports
  * {@link org.yanbwe.modularshoot.client.ClientPayloadHandlers}, the client-side
- * home of the S→C handler implementations. This is a deliberate deviation from
- * the original plan that would have bound those handlers purely on the client
- * dist: NeoForge requires the <em>server</em> side to also register every
- * {@code playToClient} payload in order to send it, so the registrations must
- * live where both sides run. Dedicated-server safety is preserved by
- * <em>lazy class loading</em>: each binding below forwards through a
- * lazily-invoked lambda body, so {@code ClientPayloadHandlers} (and thus
- * {@code net.minecraft.client} classes) is only ever loaded when an S→C payload
- * is actually handled on the physical client — never during registration on a
- * dedicated server. Should this ever change to a client-only binding, the guard
- * must be switched to {@code FMLEnvironment.dist} (see the architecture-guard
- * test in {@code network}), which is why this deviation is recorded explicitly
- * rather than silently mirrored.</p>
- *
- * <p><b>Known cleanup (阶段 6):</b> this class (common network) currently
- * imports {@link org.yanbwe.modularshoot.client.ClientPayloadHandlers} (client)
- * to bind the S&rarr;C handlers. This predates the common&rarr;client
- * separation drive and is recorded here as a known follow-up item — it is not
- * migrated in this change to avoid scope creep, and dedicated-server safety is
- * preserved via the lazily-invoked lambda bodies described above. No logic
- * changes are implied.</p>
+ * home of the S→C handler implementations. NeoForge requires the <em>server</em>
+ * side to also register every {@code playToClient} payload in order to send it,
+ * so the registrations must live where both sides run. Dedicated-server safety
+ * is preserved by <em>lazy class loading</em>: each binding below forwards
+ * through a lazily-invoked lambda body, so {@code ClientPayloadHandlers} (and
+ * thus {@code net.minecraft.client} classes) is only ever loaded when an S→C
+ * payload is actually handled on the physical client — never during
+ * registration on a dedicated server. Should the bindings ever move to a
+ * client-only location, the guard must be switched to {@code FMLEnvironment.dist}.</p>
  */
 @EventBusSubscriber(modid = ModularShoot.MODID)
 public final class ModularShootPayloads {
@@ -68,32 +58,34 @@ public final class ModularShootPayloads {
     /**
      * Network protocol version shared by all ModularShoot payloads.
      *
-     * <p>Bumped to {@code "2"} at the D-02/D-03/D-04 fix: {@code BulletS2CPacket}
-     * wire format changed from a single flat bullet list + fullSync flag to
-     * a three-bucket structure (newBullets / updatedBullets / removedBulletIds
-     * + forceFullSync flag) for incremental delta sync.</p>
+     * <p>Version {@code "2"}: {@code BulletS2CPacket} wire format changed from
+     * a single flat bullet list + fullSync flag to a three-bucket structure
+     * (newBullets / updatedBullets / removedBulletIds + forceFullSync flag)
+     * for incremental delta sync.</p>
      *
-     * <p>Bumped to {@code "3"} at 阶段 2 / 任务 2.3: {@code BulletS2CPacket}
+     * <p>Version {@code "3"}: {@code BulletS2CPacket}
      * now content-addresses the flight-invariant style (a wire style id plus an
      * optional full style payload carried once per client), and
      * {@code GunSyncS2CPacket} gained a state-patch mode (only changed state
      * keys, a removed-key list, and a {@code statePatch} flag).</p>
      *
-     * <p>Not bumped for the action-key rename (commit history): the payload id
-     * {@code reload_c2s} → {@code action_c2s} is a wire-breaking change, but
-     * the mod is unreleased, so no compatibility is preserved (see 设计文档
-     * §动作键中立化).</p>
-     *
-     * <p>Bumped to {@code "4"} at the post-0.2.0 review batch (审查 R2–R4 /
-     * E4–E5): {@code BulletS2CPacket} wire format changed in four ways —
+     * <p>Version {@code "4"} introduces four {@code BulletS2CPacket} wire
+     * format changes:
      * delta entries carry double positions (far-coordinate precision), entry
      * counts and extension lengths are bounded on decode, the per-bullet
      * stats/traits snapshot moved from the content-addressed style payload
      * onto the full entry, and both entry types gained an opaque
      * third-party extension payload
      * ({@link BulletSyncExtraRegistry}).</p>
+     *
+     * <p>Version {@code "5"} (ModularShoot 0.4.0) carries wire-incompatible
+     * changes to bullet synchronization and its extension payloads: extension
+     * segments are identified by namespaced provider id instead of a positional
+     * registration index, and the related sync payload formats and codecs were
+     * revised alongside the new runtime contracts. Peers from 0.3.x cannot
+     * exchange these payloads and must upgrade together with 0.4.0.</p>
      */
-    public static final String PROTOCOL_VERSION = "4";
+    public static final String PROTOCOL_VERSION = "5";
 
     private ModularShootPayloads() {}
 
@@ -168,12 +160,22 @@ public final class ModularShootPayloads {
      * <p>The packet carries no data — the server derives everything from the
      * sender's state. The handler obtains the {@link ServerPlayer} from the
      * packet context, re-validates that the main-hand item is a gun (defending
-     * against a hacked client that sends the packet without a gun), and posts
-     * an {@link ActionEvent} on the {@code NeoForge.EVENT_BUS} (game bus).</p>
+     * against a hacked client that sends the packet without a gun), applies the
+     * per-player {@link ActionThrottle} (at most one accepted action per tick,
+     * minimum interval from {@code actionThrottle.minIntervalTicks}), and only
+     * then posts an {@link ActionEvent} on the {@code NeoForge.EVENT_BUS}
+     * (game bus).</p>
+     *
+     * <p>The client may send the action packet repeatedly (for example while
+     * the action key is held or after a retry); the server drops duplicates and
+     * too-frequent packets. Throttled packets are recorded with a rate-limited
+     * WARN.</p>
      *
      * <p>The framework performs <em>no</em> action logic itself — it only
      * fires the event. Other mods subscribe to {@link ActionEvent} to
-     * implement concrete action behavior (设计文档 §ActionEvent).</p>
+     * implement concrete action behavior; listeners
+     * must limit their own side effects because the event may still be posted
+     * at the configured minimum interval.</p>
      *
      * @return the payload handler
      */
@@ -182,6 +184,19 @@ public final class ModularShootPayloads {
             ServerPlayer player = (ServerPlayer) context.player();
             ItemStack mainHand = player.getMainHandItem();
             if (!GunRecognition.isGun(mainHand, player.registryAccess())) {
+                return;
+            }
+            MinecraftServer server = player.getServer();
+            if (server == null) {
+                return;
+            }
+            int currentTick = server.getTickCount();
+            ActionThrottle.Decision decision = ActionThrottle.getInstance().tryAccept(
+                    player.getUUID(), currentTick, ModularShootCommonConfig.getActionMinIntervalTicks());
+            if (decision != ActionThrottle.Decision.ACCEPT) {
+                RateLimitedLogger.warn("action_throttle:" + player.getUUID() + ":" + decision.name(),
+                        "ActionC2S from player " + player.getName().getString() + " dropped by the action throttle ("
+                                + decision.name() + ", tick=" + currentTick + ")", null);
                 return;
             }
             NeoForge.EVENT_BUS.post(new ActionEvent(player, mainHand));
@@ -257,7 +272,7 @@ public final class ModularShootPayloads {
     // ------------------------------------------------------------------
 
     /**
-     * <p><b>Dist-split note (任务 6.2 — 客户端 payload handler 移出 common):</b>
+     * <p><b>Dist-split note:</b>
      * the S→C handler <em>implementations</em> live in the client-side
      * {@link ClientPayloadHandlers} class, which references Minecraft client
      * classes. Each binding below forwards to that class through a

@@ -3,9 +3,9 @@ package org.yanbwe.modularshoot.client.tooltip;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import net.minecraft.ChatFormatting;
-import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.core.Registry;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.network.chat.Component;
@@ -20,38 +20,40 @@ import org.yanbwe.modularshoot.registry.ModularShootRegistries;
 import org.yanbwe.modularshoot.registry.Trait;
 
 /**
- * Builds the trait-bar section of a gun's tooltip (设计文档 §系统九,
- * lines 1450-1459, 1485-1490, 1558-1576).
+ * Builds the trait-bar section of a gun's tooltip.
  *
- * <p>Iterates the {@code modularshoot:traits} registry, reads each trait's
- * final boolean value from {@link TraitMergeService} (which merges gun
- * inherent traits with installed-plugin traits), filters by visibility
- * rules, sorts by {@code priority} descending then by id ascending, and
- * renders each as a coloured {@link Component} line.</p>
+ * <p>Only traits the gun actually declares take part: the merged map from
+ * {@link TraitMergeService} holds the gun's inherent traits and the traits
+ * contributed by installed plugins, while the {@code modularshoot:traits}
+ * registry only supplies display metadata. A registered trait definition that
+ * is absent from the merged map is not part of this gun and never shows up,
+ * even when its definition has {@code force_show = true}. Visible traits are
+ * sorted by {@code priority} descending then by id ascending and rendered as
+ * coloured {@link Component} lines.</p>
  *
  * <h2>Display layers</h2>
  * <ul>
- *   <li><b>Default (no modifier key)</b> — shows only traits whose value is
- *       {@code true}, plus any trait with {@code force_show = true}
- *       (设计文档 line 1488).</li>
- *   <li><b>Alt held</b> — same filtering as default, but each trait line is
+ *   <li><b>Default (no modifier key)</b> — the trait list is hidden.</li>
+ *   <li><b>Shift held</b> — lists every visible trait: declared traits whose
+ *       value is {@code true}, plus declared traits with
+ *       {@code force_show = true}.</li>
+ *   <li><b>Alt held</b> — same filtering as Shift, and each trait line is
  *       followed by a grey {@code |description} (or {@code |brief} when no
- *       description is set) detail line (设计文档 lines 1566-1568).</li>
+ *       description is set) detail line.</li>
  * </ul>
  *
  * <h2>Rendering rules</h2>
  * <ul>
  *   <li>The symbol {@code [♦]} (green) marks a {@code true} trait;
- *       {@code [×]} (red) marks a {@code false} trait (设计文档 line 1486).</li>
+ *       {@code [×]} (red) marks a {@code false} trait.</li>
  *   <li>The trait name uses the metadata {@code color}; however, when
  *       {@code force_show = true} and the value is {@code false}, the name
- *       is rendered grey to signal "this trait exists but is not active"
- *       (设计文档 line 1489).</li>
+ *       is rendered grey to signal "this trait exists but is not active".</li>
  *   <li>When the trait definition carries no {@code name}, the trait id
  *       path is used as a fallback.</li>
  *   <li>Display text ({@code name}, {@code description}, {@code brief})
  *       supports the {@code lang:} translation-key prefix via
- *       {@link TooltipUtils#resolveText} (设计文档 §本地化).</li>
+ *       {@link TooltipUtils#resolveText}.</li>
  * </ul>
  *
  * @see TooltipBuilder
@@ -68,17 +70,18 @@ public final class TraitTooltipBuilder {
      * <ol>
      *   <li>Compute the final trait map via
      *       {@link TraitMergeService#computeTraits}.</li>
-     *   <li>Iterate the {@code traits} registry; for each trait read its
-     *       current value (falling back to the definition default).</li>
-     *   <li>Filter: keep traits whose value is {@code true} or whose
-     *       {@code force_show} is {@code true} (设计文档 line 1488).</li>
+     *   <li>Iterate the {@code traits} registry; for each definition look up
+     *       its value in the merged map. A trait the gun does not declare is
+     *       skipped (the definition alone is global metadata, not part of
+     *       this gun).</li>
+     *   <li>Filter: keep declared traits whose value is {@code true} or
+     *       whose {@code force_show} is {@code true}.</li>
      *   <li>Sort by {@code priority} descending, then by trait id
      *       ascending.</li>
      *   <li>Render a grey {@code "特性:"} header followed by one or two
      *       lines per trait (two when Alt is held and a description/brief
      *       exists).</li>
      * </ol>
-     * </p>
      *
      * @param gunStack       the gun item stack to read traits from
      * @param viewingPlayer  the player viewing the tooltip (unused, reserved
@@ -93,23 +96,39 @@ public final class TraitTooltipBuilder {
             ItemStack gunStack,
             @Nullable Player viewingPlayer,
             RegistryAccess registryAccess) {
-        Optional<Registry<Trait>> registryOpt =
-                registryAccess.registry(ModularShootRegistries.TRAITS_KEY);
-        if (registryOpt.isEmpty()) {
-            return List.of();
-        }
-        Registry<Trait> registry = registryOpt.get();
+        return buildTraitBar(gunStack, viewingPlayer, registryAccess, TooltipView.current());
+    }
 
-        Map<ResourceLocation, Boolean> traitValues =
-                TraitMergeService.computeTraits(gunStack, registryAccess);
-
-        List<TraitEntry> entries = collectEntries(registry, traitValues);
-        if (entries.isEmpty()) {
+    /**
+     * Builds the trait-bar lines for an explicit tooltip layer.
+     *
+     * <p>The default layer hides the trait list entirely; Shift shows the
+     * list and Alt shows the list with descriptions. The bar is omitted when
+     * the gun has no visible trait at all, whatever the layer.</p>
+     *
+     * @param gunStack       the gun item stack to read traits from
+     * @param viewingPlayer  the player viewing the tooltip (unused, reserved
+     *                       for future per-player filtering); may be
+     *                       {@code null}
+     * @param registryAccess the runtime registry view
+     * @param view           the modifier-key snapshot deciding the layer
+     * @return an ordered list of trait-bar components (including the
+     *         {@code "特性:"} header); empty when no trait is displayable,
+     *         the registry is absent or the layer hides traits
+     */
+    public static List<Component> buildTraitBar(
+            ItemStack gunStack,
+            @Nullable Player viewingPlayer,
+            RegistryAccess registryAccess,
+            TooltipView view) {
+        Objects.requireNonNull(view, "view");
+        List<TraitEntry> entries = visibleTraits(gunStack, registryAccess);
+        if (entries.isEmpty() || !view.showsTraits()) {
             return List.of();
         }
         entries.sort(TraitTooltipBuilder::compareEntries);
 
-        boolean alt = Screen.hasAltDown();
+        boolean alt = view.alt();
         List<Component> lines = new ArrayList<>();
         lines.add(Component.translatable("modularshoot.tooltip.trait_header")
                 .withStyle(ChatFormatting.GRAY));
@@ -119,6 +138,40 @@ public final class TraitTooltipBuilder {
         return lines;
     }
 
+    /**
+     * Reports whether the gun has at least one declared trait that the trait
+     * bar would list (value {@code true} or {@code force_show}). Traits the
+     * gun does not declare never count, so an empty trait map yields no trait
+     * bar and no Alt hint.
+     *
+     * @param gunStack       the gun item stack
+     * @param registryAccess the runtime registry view
+     * @return {@code true} when the traits registry is present and the gun
+     *         declares at least one visible trait
+     */
+    static boolean hasVisibleTraits(ItemStack gunStack, RegistryAccess registryAccess) {
+        return !visibleTraits(gunStack, registryAccess).isEmpty();
+    }
+
+    /**
+     * Collects the visible traits of a gun in registry order.
+     *
+     * @param gunStack       the gun item stack
+     * @param registryAccess the runtime registry view
+     * @return the visible entries; empty when the registry is absent or the
+     *         gun declares no visible trait
+     */
+    private static List<TraitEntry> visibleTraits(ItemStack gunStack, RegistryAccess registryAccess) {
+        Optional<Registry<Trait>> registryOpt =
+                registryAccess.registry(ModularShootRegistries.TRAITS_KEY);
+        if (registryOpt.isEmpty()) {
+            return List.of();
+        }
+        Map<ResourceLocation, Boolean> traitValues =
+                TraitMergeService.computeTraits(gunStack, registryAccess);
+        return collectEntries(registryOpt.get(), traitValues);
+    }
+
     // ------------------------------------------------------------------
     // Collection & filtering
     // ------------------------------------------------------------------
@@ -126,11 +179,14 @@ public final class TraitTooltipBuilder {
     /**
      * Collects visible trait entries from the registry.
      *
-     * <p>For each {@link Trait} definition, reads the current value from the
-     * merged trait map (falling back to the definition default when the
-     * trait is not present in the map). Keeps only traits whose value is
-     * {@code true} or whose {@code force_show} is {@code true}
-     * (设计文档 line 1488).</p>
+     * <p>Only trait ids present in the merged trait map are considered: that
+     * map lists the traits the gun declares (inherent or via installed
+     * plugins), and the registry only supplies their display metadata. A
+     * declared trait is kept when its value is {@code true}, or when
+     * {@code force_show} is {@code true}. A registered
+     * trait the gun does not declare is skipped, so a global
+     * {@code force_show} definition never leaks onto unrelated guns and an
+     * empty trait map produces no trait bar and no Alt hint.</p>
      *
      * @param registry    the traits registry
      * @param traitValues the merged trait map from {@link TraitMergeService}
@@ -143,9 +199,14 @@ public final class TraitTooltipBuilder {
         for (Map.Entry<ResourceKey<Trait>, Trait> regEntry : registry.entrySet()) {
             ResourceLocation traitId = regEntry.getKey().location();
             Trait def = regEntry.getValue();
-            boolean value = traitValues.getOrDefault(traitId, def.defaultValue());
+            Boolean declared = traitValues.get(traitId);
+            if (declared == null) {
+                // 枪未声明该 trait：注册表定义只是全局元数据，不能凭空出现在这把枪上。
+                continue;
+            }
+            boolean value = declared;
 
-            // Filter: show true traits, or force_show traits regardless of value.
+            // Filter: show declared true traits, or declared force_show traits regardless of value.
             if (!value && !def.forceShow()) {
                 continue;
             }
@@ -162,7 +223,7 @@ public final class TraitTooltipBuilder {
      * Compares two trait entries for tooltip ordering.
      *
      * <p>Primary sort key: {@code priority} descending. Secondary sort key:
-     * trait id ascending (设计文档 line 1490).</p>
+     * trait id ascending.</p>
      *
      * @param a the first entry
      * @param b the second entry
@@ -185,8 +246,7 @@ public final class TraitTooltipBuilder {
      *
      * <p>Always produces one main line: {@code "  [symbol]name"}. When Alt
      * is held and a description or brief exists, a second grey detail line
-     * {@code "   |detail"} is appended (设计文档 lines 1486-1489,
-     * 1566-1568).</p>
+     * {@code "   |detail"} is appended.</p>
      *
      * @param entry the trait entry to render
      * @param alt   whether Alt is held (expand description)
@@ -197,7 +257,7 @@ public final class TraitTooltipBuilder {
         Trait def = entry.def();
         boolean value = entry.value();
 
-        // Symbol: ♦ green for true, × red for false (设计文档 line 1486).
+        // Symbol: ♦ green for true, × red for false.
         Component symbol = value
                 ? Component.literal("[♦]").withStyle(ChatFormatting.GREEN)
                 : Component.literal("[×]").withStyle(ChatFormatting.RED);
@@ -235,7 +295,7 @@ public final class TraitTooltipBuilder {
      * Resolves the detail text for the Alt-expanded view.
      *
      * <p>Returns the description when non-empty; otherwise falls back to the
-     * brief when non-empty; otherwise empty (设计文档 line 1567).</p>
+     * brief when non-empty; otherwise empty.</p>
      *
      * @param def the trait definition
      * @return the detail text, or empty when neither is set

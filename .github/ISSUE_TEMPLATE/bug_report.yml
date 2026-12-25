@@ -1,0 +1,54 @@
+name: Bug report / 问题反馈
+description: Report a reproducible problem with ModularShoot. / 反馈可复现的问题。
+title: "[Bug] "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a problem. Please search existing issues first and remove any private data from logs or screenshots.
+        感谢反馈。请先搜索已有 issue，并在日志或截图中移除隐私信息。
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened? / 发生了什么
+      description: Describe the actual and expected behavior. / 请说明实际现象与预期行为。
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce / 复现步骤
+      placeholder: |
+        1. ...
+        2. ...
+        3. ...
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Versions / 版本
+      description: ModularShoot, Minecraft, NeoForge, and Java versions; include add-on or modpack versions when relevant. / 请填写 ModularShoot、Minecraft、NeoForge 与 Java 版本；相关时附上附属模组或整合包版本。
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshots / 日志或截图
+      description: Paste the smallest relevant excerpt or attach files. / 请粘贴最小相关片段或上传文件。
+      render: text
+  - type: textarea
+    id: datapack
+    attributes:
+      label: Custom data or add-on code / 自定义数据或附属代码
+      description: Optional; include only what is needed to reproduce. / 可选，仅提供复现所需内容。
+      render: text
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting / 提交前确认
+      options:
+        - label: I removed private or unrelated information from logs and attachments. / 我已移除日志与附件中的隐私或无关信息。
+          required: true

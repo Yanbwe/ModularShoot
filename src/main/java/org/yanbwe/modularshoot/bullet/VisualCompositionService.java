@@ -20,6 +20,7 @@ import org.yanbwe.modularshoot.component.GunData;
 import org.yanbwe.modularshoot.component.PluginInstance;
 import org.yanbwe.modularshoot.plugin.PluginDefinition;
 import org.yanbwe.modularshoot.plugin.PluginRegistry;
+import org.yanbwe.modularshoot.registry.DefinitionGeneration;
 import org.yanbwe.modularshoot.registry.ModularShootRegistries;
 import org.yanbwe.modularshoot.registry.Trait;
 import org.yanbwe.modularshoot.registry.gun.AttachLayerModifier;
@@ -35,16 +36,15 @@ import org.yanbwe.modularshoot.state.StateRegistry;
 import org.yanbwe.modularshoot.state.StateWarnLogger;
 
 /**
- * Pure-function composition service (设计规格 §4.2). Runs <em>exactly
- * once</em> per bullet at creation time (§2.1 "创建瞬间冻结"); the produced
+ * Pure-function composition service. Runs <em>exactly
+ * once</em> per bullet at creation time; the produced
  * {@link ComposedBulletStyle} is cached on
  * {@link org.yanbwe.modularshoot.bullet.BulletRecord} and read back by every
  * {@code BulletSyncService.toFullBulletEntry} call site.
  *
  * <h2>Sources and priority</h2>
  *
- * <p>Five source groups stack additively into the composed style (spec §4.2
- * algorithm):</p>
+ * <p>Five source groups stack additively into the composed style:</p>
  *
  * <ol>
  *   <li><b>Gun base/modifiers</b> (priority 0) &mdash; the
@@ -64,19 +64,18 @@ import org.yanbwe.modularshoot.state.StateWarnLogger;
  *   <li><b>State condition modifiers</b> &mdash; each
  *       {@link StateDefinition.StateVisualModifier} whose
  *       condition holds against the per-bullet (first) or per-gun state map
- *       at creation time contributes its modifiers (spec §3.5 domain
- *       resolution).</li>
+ *       at creation time contributes its modifiers.</li>
  *   <li><b>Variant {@code bullet_style_override}</b> (priority
  *       {@code Integer.MAX_VALUE}) &mdash; the {@link BulletStyle} staged by
  *       the server-side variant roll via
  *       {@link BulletSnapshot#getVariantStyleOverride()}. Its base joins the
  *       base election at the highest possible priority and therefore always
  *       wins over gun/plugin/trait/state sources; its modifiers stack
- *       additively like any other source (spec §V6).</li>
+ *       additively like any other source.</li>
  * </ol>
  *
  * <p>Base election: a variant-override candidate beats every non-override
- * candidate regardless of priority (规格 V6「高于一切来源」); among
+ * candidate regardless of priority; among
  * non-overrides, last-wins by priority and later install at equal priority;
  * no candidate &rarr; {@link ComposedBulletStyle#FALLBACK_BASE}.</p>
  *
@@ -98,7 +97,7 @@ import org.yanbwe.modularshoot.state.StateWarnLogger;
  * <h2>Reliability</h2>
  *
  * <p>Never returns {@code null}, never throws; every fault degrades to a
- * skip + WARN (spec §5). Unknown modifier types (the
+ * skip + WARN. Unknown modifier types (the
  * {@link org.yanbwe.modularshoot.registry.gun.UnsupportedModifier} sentinel)
  * skip silently via the {@code addModifiers} path. Unregistered plugin /
  * state ids, UUID state conditions, domain mismatches and threshold type
@@ -112,7 +111,7 @@ import org.yanbwe.modularshoot.state.StateWarnLogger;
  * {@link #allStateDefsWithVisualModifiers}) are the only {@code RegistryAccess}
  * touch points. Pure-logic tests extend this class in the test source set and
  * override them to feed stubbed definitions &mdash; no MC server/clienteworthy
- * runtime is required (设计规格 §6).</p>
+ * runtime is required.</p>
  */
 public class VisualCompositionService {
 
@@ -120,16 +119,21 @@ public class VisualCompositionService {
     public static final VisualCompositionService INSTANCE = new VisualCompositionService();
 
     /**
-     * Per-registry cache of the state definitions that declare at least one
-     * visual modifier (审查优化 P4/P8): {@code collectStateConditions} runs
-     * once per bullet created, and previously stream-filtered the whole
-     * {@code modularshoot:states} registry on every call. The list is keyed
-     * by the <em>actual registry instance</em> (not the {@link RegistryAccess}
-     * wrapper, whose identity may survive a {@code /reload}): a reload builds
-     * a new registry, so the stale index is naturally discarded and rebuilt
-     * on first query; weak keys allow unload GC.
+     * Cached index of the state definitions that declare at least one visual
+     * modifier, tagged with the definition generation it was built from.
+     *
+     * <p>{@code collectStateConditions} runs once per bullet created, so the
+     * resolver union is indexed once per (registry instance, definition
+     * generation) pair instead of being re-enumerated for every bullet. The
+     * weak key is the actual datapack registry instance, which changes on
+     * {@code /reload}; the generation tag covers Java API registrations,
+     * provider refreshes and unregistrations that leave that instance in
+     * place. Weak keys allow unload GC.</p>
      */
-    private final Map<Registry<StateDefinition>, List<StateDefinition>> stateVisualDefsCache =
+    private record StateVisualIndex(long definitionGeneration, List<StateDefinition> definitions) {
+    }
+
+    private final Map<Registry<StateDefinition>, StateVisualIndex> stateVisualDefsCache =
             Collections.synchronizedMap(new WeakHashMap<>());
 
     // ------------------------------------------------------------------
@@ -187,11 +191,15 @@ public class VisualCompositionService {
         if (registry == null) {
             return Stream.empty();
         }
-        List<StateDefinition> cached = stateVisualDefsCache.computeIfAbsent(registry,
-                r -> r.stream()
-                        .filter(def -> !def.visualModifiers().isEmpty())
-                        .toList());
-        return cached.stream();
+        long generation = DefinitionGeneration.current();
+        StateVisualIndex index = stateVisualDefsCache.compute(registry,
+                (r, cached) -> cached != null && cached.definitionGeneration() == generation
+                        ? cached
+                        : new StateVisualIndex(generation,
+                                StateRegistry.getAllStates(ra)
+                                        .filter(def -> !def.visualModifiers().isEmpty())
+                                        .toList()));
+        return index.definitions().stream();
     }
 
     /**
@@ -222,8 +230,8 @@ public class VisualCompositionService {
     // ------------------------------------------------------------------
 
     /**
-     * Composes the bullet's visual style exactly once at creation time
-     * (spec §2.1 / §4.2). Never returns {@code null}, never throws.
+     * Composes the bullet's visual style exactly once at creation time.
+     * Never returns {@code null}, never throws.
      *
      * @param ra       the runtime registry view; {@code null} only in tests
      *                 that override all four lookup points
@@ -276,7 +284,7 @@ public class VisualCompositionService {
         float r = 1.0f, g = 1.0f, b = 1.0f, a = 1.0f;
         for (TintModifier t : tintMods) {
             Vector4f c = t.color();
-            // spec §5: per-channel skip + WARN on negative / NaN; healthy
+            // Per-channel skip + WARN on negative / NaN; healthy
             // channels remain multiplied into the running product. So a
             // (negative, healthy, healthy, healthy) entry still contributes
             // its healthy channels and emits one WARN per bad channel.
@@ -380,7 +388,7 @@ public class VisualCompositionService {
             });
         }
 
-        /** 变体 bullet_style_override：base 以最高优先级参选，modifiers 照常叠加（规格 V6）。 */
+        /** 变体 bullet_style_override：base 以最高优先级参选，modifiers 照常叠加。 */
         private void collectVariantOverride() {
             BulletStyle override = snapshot.getVariantStyleOverride();
             if (override == null) {
@@ -446,7 +454,7 @@ public class VisualCompositionService {
         /**
          * Resolves the raw state value backing a
          * {@link StateDefinition.VisualCondition} against the per-bullet
-         * (first) or per-gun state map (spec §3.5 domain resolution).
+         * (first) or per-gun state map.
          *
          * <p>Explicit {@code domain}: BULLET reads the snapshot, GUN reads
          * the gun-data state map, PLAYER is unsupported &rarr;
@@ -515,7 +523,7 @@ public class VisualCompositionService {
 
         /**
          * Picks the winning base candidate: a {@code variantOverride} flag
-         * outranks priority/install order (变体「高于一切来源」, 规格 V6),
+         * outranks priority/install order,
          * then highest priority, then higher install index (later-installed)
          * at equal priority. Empty list &rarr;
          * {@link ComposedBulletStyle#FALLBACK_BASE}.

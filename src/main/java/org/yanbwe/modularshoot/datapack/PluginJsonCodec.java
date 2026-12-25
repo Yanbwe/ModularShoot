@@ -22,8 +22,7 @@ import org.yanbwe.modularshoot.plugin.PluginDefinition;
  * {@code data/<namespace>/modularshoot/plugins/<plugin_id>.json}.
  * The vanilla datapack registry mechanism resolves the path and feeds the
  * parsed JSON element to {@link PluginDefinition#CODEC}; this class exposes
- * the same decode step as a reusable static method (设计文档 §插件数据包
- * JSON).</p>
+ * the same decode step as a reusable static method.</p>
  *
  * <p>All methods are pure: they have no side effects and do not touch any
  * registry. Post-load validation (checking that {@code tags} is non-empty
@@ -31,11 +30,11 @@ import org.yanbwe.modularshoot.plugin.PluginDefinition;
  * {@link #validate(PluginDefinition)} and
  * {@link #parseAndValidate(JsonElement)}; the actual {@code WARN} logging
  * is handled by {@link PluginDatapackLoader} and the
- * {@code DatapackErrorHandler} (子任务08).</p>
+ * {@code DatapackErrorHandler}.</p>
  *
  * <h2>Fault tolerance &mdash; per-entry isolation</h2>
- * <p>设计文档 §数据包 JSON 加载失败的错误处理 requires that "对每条 JSON
- * 独立 try-catch，任何单条失败都被隔离". This is implemented at two
+ * <p>Each JSON entry is parsed independently: a failure in one entry must not
+ * abort the others. This is implemented at two
  * layers:</p>
  * <ol>
  *   <li><b>Vanilla pipeline (runtime datapack loading)</b> &mdash; when the
@@ -89,8 +88,7 @@ import org.yanbwe.modularshoot.plugin.PluginDefinition;
  *   <li>{@code name}/{@code brief}/{@code description}/{@code color} —
  *       optional display fields.</li>
  *   <li>{@code adds_variants} — optional variant id → base weight map
- *       appended to the gun's per-shot variant pool (设计规格 §6.2 来源表：
- *       插件向枪的池子追加变体 id + base_weight); defaults to an empty
+ *       appended to the gun's per-shot variant pool; defaults to an empty
  *       map.</li>
  * </ul>
  *
@@ -106,8 +104,7 @@ public final class PluginJsonCodec {
     /**
      * Warning marker text returned (not logged) when a plugin has an empty
      * {@code tags} list. A plugin with no tags cannot match any category
-     * via set intersection and therefore cannot be installed
-     * (设计文档 §插件数据包 JSON).
+     * via set intersection and therefore cannot be installed.
      */
     public static final String EMPTY_TAGS_WARNING =
             "Plugin has an empty 'tags' list; it cannot match any category and cannot be installed.";
@@ -120,15 +117,13 @@ public final class PluginJsonCodec {
      * {@code fieldOf} (not {@code optionalFieldOf}) in the codec, so a
      * missing {@code item_icon} key causes the parse to fail with an error
      * message — satisfying the "item_icon required" constraint at the
-     * codec layer. All other fields are optional with codec-level defaults
-     * (设计文档 §可选字段缺失时使用框架默认值).</p>
+     * codec layer. All other fields are optional with codec-level defaults.</p>
      *
-     * <h2>Batch parsing &mdash; caller must isolate entries</h2>
+     * <h4>Batch parsing &mdash; caller must isolate entries</h4>
      * <p>This method throws on parse failure (via {@code getOrThrow}). When
      * parsing a <em>batch</em> of JSON entries outside the vanilla pipeline,
      * the caller <strong>must</strong> wrap each call in its own try-catch
-     * to achieve per-entry fault isolation (设计文档 §数据包 JSON 加载失败
-     * 的错误处理: "对每条 JSON 独立 try-catch"). Alternatively, use
+     * to achieve per-entry fault isolation. Alternatively, use
      * {@link #parseSafe(JsonElement)} (returns a {@link DataResult}) or
      * {@link #parseAndValidate(JsonElement)} (returns a {@link ParseResult}
      * carrying either the parsed definition or the error message) for
@@ -170,8 +165,8 @@ public final class PluginJsonCodec {
      * Validates a parsed definition and returns a list of warning markers.
      *
      * <p>Pure: no side effects, no logging. Currently surfaces a single
-     * warning marker when the {@code tags} list is empty
-     * (设计文档 §插件数据包 JSON). The Codec already guarantees
+     * warning marker when the {@code tags} list is empty.
+     * The Codec already guarantees
      * {@code item_icon} is present (via {@code fieldOf}) and
      * {@code priority} defaults to {@code 0} when absent, so no warning is
      * emitted for those. An empty tags list is not a codec error — the
@@ -194,8 +189,7 @@ public final class PluginJsonCodec {
      * Checks whether the definition's {@code tags} list is empty.
      *
      * <p>A plugin with no tags cannot match any category via set
-     * intersection and therefore cannot be installed (设计文档 §插件数据包
-     * JSON).</p>
+     * intersection and therefore cannot be installed.</p>
      *
      * @param definition the definition to check
      * @return {@code true} when the tags list is empty

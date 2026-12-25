@@ -11,13 +11,12 @@ import org.yanbwe.modularshoot.ModularShoot;
  * {@link AttachmentType} entries.
  *
  * <p>Currently registers a single attachment:
- * {@link #PLAYER_STATE} — the per-player state map payload
- * (设计文档 §三层归属 — per-player 域). It is persisted to player NBT via
+ * {@link #PLAYER_STATE} — the per-player state map payload.
+ * It is persisted to player NBT via
  * {@link PlayerStateData#CODEC} and configured with
- * {@code copyOnDeath} so the payload survives respawn
- * (设计文档 §持久化与同步 — per-player).</p>
+ * {@code copyOnDeath} so the payload survives respawn.</p>
  *
- * <p><strong>同步节流（任务 3.3）：</strong> no automatic
+ * <p><strong>同步节流：</strong> no automatic
  * {@code .sync(...)} handler is configured. Per-player state is instead
  * flushed to the owning client at most once every
  * {@link PlayerStateThrottleManager#THROTTLE_INTERVAL_TICKS} ticks through
@@ -46,8 +45,7 @@ public final class ModularShootAttachmentTypes {
      * <p>Holds a {@link PlayerStateData} on every
      * {@link net.minecraft.world.entity.player.Player}. Serialised with
      * {@link PlayerStateData#CODEC} (NBT persistence) and configured with
-     * {@code copyOnDeath} so the payload is retained across respawn
-     * (设计文档 §持久化与同步 — per-player).</p>
+     * {@code copyOnDeath} so the payload is retained across respawn.</p>
      *
      * <p>Deliberately <em>not</em> configured with NeoForge's automatic
      * {@code .sync(...)}: automatic syncing would push the whole attachment to

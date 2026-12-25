@@ -3,17 +3,16 @@
     "c:support"
   ],
   "item_icon": "modularshoot:textures/plugins/fragment_guard.png",
-  "exclusive_group": "group:defense",
   "modifiers": [
     {
       "attribute": "modularshoot:accuracy_yaw",
       "operation": "multiply",
-      "value": 0.5
+      "value": -0.5
     },
     {
       "attribute": "modularshoot:accuracy_pitch",
       "operation": "multiply",
-      "value": 0.5
+      "value": -0.5
     }
   ],
   "gun_outline": {

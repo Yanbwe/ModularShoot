@@ -5,31 +5,32 @@ import java.util.Set;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.Level;
-import org.yanbwe.modularshoot.registry.ModularShootRegistries;
-import org.yanbwe.modularshoot.registry.RegistryLookupCache;
+import org.yanbwe.modularshoot.registry.DefinitionResolver;
+import org.yanbwe.modularshoot.registry.DefinitionSource;
+import org.yanbwe.modularshoot.registry.ResolvedDefinition;
 
 /**
- * Read-only query API for the {@code modularshoot:plugin_types} dynamic
- * registry.
+ * Read-only query API for the {@code modularshoot:plugin_types} definition
+ * space, backed by {@link DefinitionResolver}.
  *
- * <p>The plugin type registry is a datapack-driven dynamic registry registered
- * via NeoForge's {@code DataPackRegistryEvent} (see
- * {@link ModularShootRegistries#PLUGIN_TYPES_KEY}). Its contents are populated
- * automatically from datapack JSONs located at
+ * <p>The datapack source is the dynamic registry registered via NeoForge's
+ * {@code DataPackRegistryEvent} (see {@link org.yanbwe.modularshoot.registry.ModularShootRegistries#PLUGIN_TYPES_KEY}).
+ * It is populated automatically from datapack JSONs located at
  * {@code data/<namespace>/modularshoot/plugin_types/<id>.json} when a world is
- * loaded and synced to clients on connect; it is <strong>empty on the main
- * menu</strong> (设计文档 §加载顺序). Every query method therefore takes a
+ * loaded and synced to clients on connect; the datapack source is
+ * <strong>empty on the main menu</strong>. Java API and
+ * provider definitions live in the resolver and are merged with the datapack
+ * source by {@code JAVA_API > PROVIDER > DATAPACK} precedence (the later
+ * registration wins within one source). Every query method takes a
  * {@link RegistryAccess} (or a {@link Level} that provides one) so the caller
- * supplies the correct runtime view.</p>
+ * supplies the correct runtime view for the datapack source.</p>
  *
- * <p>This class provides only read access. Java API registration into the
- * dynamic registry is handled by the DataPackRegistry mechanism during world
- * load; a full Java write API (a {@code register} method) is deferred to M6
- * (设计文档 §注册冲突与覆盖).</p>
+ * <p>This class exposes read access only; definitions from every source are
+ * merged by the resolver.</p>
  *
  * <p><strong>Note on empty tags:</strong> a plugin type registered with an
  * empty {@code tags} list cannot match any plugin and a {@code WARN} is logged
- * at registration time (设计文档 line 382). This validation is outside the
+ * at registration time. This validation is outside the
  * Codec's responsibility and is enforced by the registration layer, not by
  * this query API.</p>
  *
@@ -39,9 +40,8 @@ public final class PluginTypeRegistry {
     private PluginTypeRegistry() {
     }
 
-    /** Per-{@link net.minecraft.core.Registry} weak-reference lookup cache. */
-    private static final RegistryLookupCache<PluginTypeDefinition> LOOKUP_CACHE =
-            new RegistryLookupCache<>();
+    /** Resolver kind backing every plugin type query and enumeration of this class. */
+    private static final DefinitionResolver.Kind<PluginTypeDefinition> KIND = DefinitionResolver.PLUGIN_TYPES;
 
     /**
      * Looks up a plugin type definition by id in the
@@ -55,7 +55,21 @@ public final class PluginTypeRegistry {
      *         not registered
      */
     public static Optional<PluginTypeDefinition> getPluginType(RegistryAccess registryAccess, ResourceLocation pluginTypeId) {
-        return LOOKUP_CACHE.get(registryAccess, ModularShootRegistries.PLUGIN_TYPES_KEY, pluginTypeId);
+        return DefinitionResolver.get(registryAccess, KIND, pluginTypeId);
+    }
+
+    /**
+     * Looks up a plugin type definition together with the source that
+     * supplied it.
+     *
+     * @param registryAccess the runtime registry view
+     * @param pluginTypeId   the plugin type id
+     * @return the resolved definition with its {@link DefinitionSource}, or
+     *         empty when no source knows the id
+     */
+    public static Optional<ResolvedDefinition<PluginTypeDefinition>> getPluginTypeDefinition(
+            RegistryAccess registryAccess, ResourceLocation pluginTypeId) {
+        return DefinitionResolver.resolve(registryAccess, KIND, pluginTypeId);
     }
 
     /**
@@ -79,6 +93,19 @@ public final class PluginTypeRegistry {
      *         registry is absent (e.g. on the main menu)
      */
     public static Set<ResourceLocation> getAllPluginTypeIds(RegistryAccess registryAccess) {
-        return LOOKUP_CACHE.getAllIds(registryAccess, ModularShootRegistries.PLUGIN_TYPES_KEY);
+        return DefinitionResolver.getAllIds(registryAccess, KIND);
+    }
+
+    /**
+     * Returns the plugin type ids contributed by one source only.
+     *
+     * @param registryAccess the runtime registry view (used for
+     *                       {@link DefinitionSource#DATAPACK})
+     * @param source         the source to enumerate
+     * @return an unmodifiable set of ids from that source
+     */
+    public static Set<ResourceLocation> getAllPluginTypeIds(
+            RegistryAccess registryAccess, DefinitionSource source) {
+        return DefinitionResolver.getAllIds(registryAccess, KIND, source);
     }
 }

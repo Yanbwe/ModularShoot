@@ -5,11 +5,14 @@ import java.util.Map;
 import java.util.UUID;
 
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.phys.Vec3;
+import org.jetbrains.annotations.Nullable;
 
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
@@ -17,8 +20,7 @@ import net.neoforged.neoforge.network.PacketDistributor;
 import org.yanbwe.modularshoot.ModularShoot;
 
 /**
- * Server-side shoot animation state tracker and synchronization broadcaster
- * (设计文档 §第三人称射击动画实现, §isFiring 标记维护).
+ * Server-side shoot animation state tracker and synchronization broadcaster.
  *
  * <p>Maintains per-player "recently shooting" state on the server and
  * broadcasts {@link ShootAnimS2CPacket}s to nearby clients so that remote
@@ -29,18 +31,27 @@ import org.yanbwe.modularshoot.ModularShoot;
  *
  * <p><b>State machine (per player):</b></p>
  * <ul>
- *   <li>Receiving a {@code ShootC2SPacket} sets {@code isFiring=true} and
- *       resets the 2-tick timeout counter (see
- *       {@link #onShootPacketReceived}).</li>
+ *   <li>Receiving a {@code ShootC2SPacket} that passed <em>all</em> server-side
+ *       validation sets {@code isFiring=true} and resets the 2-tick timeout
+ *       counter (see {@link #onShootPacketReceived}; the packet handler only
+ *       calls it after validation succeeded).</li>
  *   <li>When a shot actually fires (shooting step 8), the animation timer is
  *       set to the peak (see {@link #onShootFired}).</li>
  *   <li>Each server tick, the timeout counter increments; when it reaches
  *       {@value #FIRING_TIMEOUT_TICKS} ticks without a new shoot packet,
- *       {@code isFiring} flips to {@code false}. The timer also decays by 1
- *       per tick.</li>
+ *       {@code isFiring} flips to {@code false} and a final false broadcast is
+ *       queued. The timer also decays by 1 per tick.</li>
+ *   <li>While {@code isFiring} is true the current state is re-broadcast every
+ *       {@value #RESYNC_INTERVAL_TICKS} ticks (periodic resync), so a client
+ *       that missed a packet converges to the server state.</li>
+ *   <li>A tracker that starts observing the shooter
+ *       ({@link PlayerEvent.StartTracking}) immediately receives the shooter's
+ *       current state.</li>
+ *   <li>Logout, dimension change and death explicitly broadcast
+ *       {@code isFiring=false} to nearby trackers and reset the state.</li>
  * </ul>
  *
- * <p><b>Broadcast batching (阶段 2 / 任务 2.4 动画广播节流).</b> Broadcasts are
+ * <p><b>Broadcast batching.</b> Broadcasts are
  * no longer emitted eagerly from {@code onShootFired} or from the timeout
  * flip. Instead they are deferred: each player is marked as needing a
  * broadcast (with the tick's peak timer recorded), and a single
@@ -76,6 +87,9 @@ public final class ShootAnimSyncService {
     /** Number of ticks without a shoot packet before a player is considered to have stopped firing. */
     public static final int FIRING_TIMEOUT_TICKS = 2;
 
+    /** While firing, the current state is re-broadcast every this many ticks (periodic resync). */
+    public static final int RESYNC_INTERVAL_TICKS = 10;
+
     /** Radius (in blocks) within which clients receive the animation broadcast. */
     public static final double BROADCAST_RADIUS = 64.0;
 
@@ -97,15 +111,24 @@ public final class ShootAnimSyncService {
      * Called when a {@code ShootC2SPacket} is received from a player.
      *
      * <p>Marks the player as firing and resets the 2-tick timeout counter.
-     * This is invoked <em>before</em> shot validation so that the firing flag
-     * reflects "the player is actively requesting shots" rather than "a shot
-     * actually fired" &mdash; matching the design doc's "收到 ShootC2SPacket
-     * 即置 true" contract.</p>
+     * {@link org.yanbwe.modularshoot.shooting.ShootPacketHandler} calls this only after <em>all</em> packet
+     * validation passed (container state, gun, gun data, modifier version,
+     * alive/spectator state, fire rate and cooldown), so a rejected packet
+     * never flips the animation state.</p>
      *
      * @param player the shooting server player; must not be {@code null}
      */
     public void onShootPacketReceived(ServerPlayer player) {
+        rememberPosition(player.getUUID(), player.position());
         onShootPacketReceived(player.getUUID());
+    }
+
+    /** Records the shooter's latest position for cleanup broadcasts. */
+    private void rememberPosition(UUID uuid, Vec3 pos) {
+        ServerShootState state = getOrCreate(uuid);
+        state.lastX = pos.x;
+        state.lastY = pos.y;
+        state.lastZ = pos.z;
     }
 
     /**
@@ -117,6 +140,10 @@ public final class ShootAnimSyncService {
         ServerShootState state = getOrCreate(uuid);
         state.isFiring = true;
         state.ticksSinceLastPacket = 0;
+        // Do not reset ticksSinceResync here: validated packets arrive every tick
+        // while the trigger is held, and resetting would starve the periodic
+        // resync. Only an actual shot broadcast (onShootFired) or the timeout
+        // flip restarts the resync window.
     }
 
     /**
@@ -132,6 +159,7 @@ public final class ShootAnimSyncService {
      * @param player the shooting server player; must not be {@code null}
      */
     public void onShootFired(ServerPlayer player) {
+        rememberPosition(player.getUUID(), player.position());
         onShootFired(player.getUUID());
     }
 
@@ -146,6 +174,7 @@ public final class ShootAnimSyncService {
         state.shootAnimTimer = SHOOT_ANIM_PEAK;
         state.pendingBroadcast = true;
         state.pendingAnimTimer = SHOOT_ANIM_PEAK;
+        state.ticksSinceResync = 0;
     }
 
     /**
@@ -179,15 +208,27 @@ public final class ShootAnimSyncService {
         state.ticksSinceLastPacket++;
         if (state.ticksSinceLastPacket >= FIRING_TIMEOUT_TICKS && state.isFiring) {
             state.isFiring = false;
+            state.ticksSinceResync = 0;
             // Clear any peak recorded by a same-tick onShootFired so the merged
             // single packet is never a contradictory (false, PEAK): the timeout
             // flip carries the already-decayed live timer value, not the stale
-            // shoot-tick peak (review fix: 同 tick 开火+超时翻转合并出矛盾状态).
+            // shoot-tick peak.
             state.pendingAnimTimer = 0f;
             state.pendingBroadcast = true;
         }
         if (state.shootAnimTimer > 0f) {
             state.shootAnimTimer -= 1f;
+        }
+        if (state.isFiring) {
+            state.ticksSinceResync++;
+            if (state.ticksSinceResync >= RESYNC_INTERVAL_TICKS) {
+                // Periodic resync while firing: queue the live state. Setting the
+                // pending peak to 0 makes drainPendingBroadcasts fall back to the
+                // live decayed timer; a same-tick shot still wins with its peak.
+                state.ticksSinceResync = 0;
+                state.pendingBroadcast = true;
+                state.pendingAnimTimer = 0f;
+            }
         }
     }
 
@@ -216,7 +257,7 @@ public final class ShootAnimSyncService {
      * residual entry in {@code states} forever, since the timeout counter in
      * {@link #advanceTick} only flips {@code isFiring} to {@code false} but
      * never removes the entry. On a long-running server this causes a
-     * steadily growing memory leak (内存泄漏修复 K12).</p>
+     * steadily growing memory leak.</p>
      *
      * <p>Mirrors the cleanup pattern in
      * {@link GunSyncService#onPlayerLoggedOut(PlayerEvent.PlayerLoggedOutEvent)}
@@ -229,8 +270,134 @@ public final class ShootAnimSyncService {
      */
     @SubscribeEvent
     public static void onPlayerLoggedOut(PlayerEvent.PlayerLoggedOutEvent event) {
-        UUID playerUuid = event.getEntity().getUUID();
-        getInstance().states.remove(playerUuid);
+        if (!(event.getEntity() instanceof ServerPlayer player)) {
+            getInstance().states.remove(event.getEntity().getUUID());
+            return;
+        }
+        // The leaving player is no longer in the level; send the explicit false
+        // to everyone who was near the shooter's last position.
+        ResetBroadcast reset = getInstance().dropPlayerForReset(player.getUUID());
+        if (reset != null) {
+            PacketDistributor.sendToPlayersNear(player.serverLevel(), null,
+                    reset.x(), reset.y(), reset.z(), BROADCAST_RADIUS, reset.packet());
+        }
+    }
+
+    /**
+     * Dimension change: explicitly broadcast {@code isFiring=false} to nearby
+     * players in the dimension the shooter is leaving, then drop the state.
+     * Trackers in the new dimension receive the (false) state when they start
+     * tracking the player.
+     *
+     * @param event the dimension-change event
+     */
+    @SubscribeEvent
+    public static void onPlayerChangedDimension(PlayerEvent.PlayerChangedDimensionEvent event) {
+        if (!(event.getEntity() instanceof ServerPlayer player)) {
+            return;
+        }
+        ResetBroadcast reset = getInstance().dropPlayerForReset(player.getUUID());
+        if (reset == null) {
+            return;
+        }
+        MinecraftServer server = player.getServer();
+        ServerLevel from = server == null ? null : server.getLevel(event.getFrom());
+        if (from != null) {
+            PacketDistributor.sendToPlayersNear(from, null,
+                    reset.x(), reset.y(), reset.z(), BROADCAST_RADIUS, reset.packet());
+        }
+    }
+
+    /**
+     * Death: explicitly broadcast {@code isFiring=false} to nearby players and
+     * drop the state so a dead shooter never keeps a stale firing flag.
+     *
+     * @param event the living-death event
+     */
+    @SubscribeEvent
+    public static void onLivingDeath(LivingDeathEvent event) {
+        if (!(event.getEntity() instanceof ServerPlayer player)) {
+            return;
+        }
+        ResetBroadcast reset = getInstance().dropPlayerForReset(player.getUUID());
+        if (reset == null) {
+            return;
+        }
+        Vec3 pos = player.position();
+        PacketDistributor.sendToPlayersNear(player.serverLevel(), null,
+                pos.x, pos.y, pos.z, BROADCAST_RADIUS, reset.packet());
+    }
+
+    /**
+     * A tracker started observing a player: send the tracked player's current
+     * shoot state immediately (default {@code false, 0} when no state exists),
+     * so late observers converge without waiting for the next shot.
+     *
+     * @param event the start-tracking event
+     */
+    @SubscribeEvent
+    public static void onStartTracking(PlayerEvent.StartTracking event) {
+        if (!(event.getEntity() instanceof ServerPlayer tracker)
+                || !(event.getTarget() instanceof ServerPlayer target)) {
+            return;
+        }
+        PendingOutbound snapshot = getInstance().startTrackingSnapshot(target.getUUID());
+        PacketDistributor.sendToPlayer(tracker,
+                new ShootAnimS2CPacket(snapshot.uuid(), snapshot.isFiring(), snapshot.shootAnimTimer()));
+    }
+
+    /**
+     * Pure outbound plan for a player leaving the firing state (logout,
+     * dimension change or death): removes the player's state and, when there was
+     * a firing state or a live timer, returns the explicit
+     * {@code isFiring=false, shootAnimTimer=0} reset together with the last known
+     * shooter position used to pick the nearby recipients.
+     *
+     * @param uuid the leaving player's UUID
+     * @return the reset to broadcast, or {@code null} when the player had no
+     *         firing state to reset
+     */
+    public @Nullable ResetBroadcast dropPlayerForReset(UUID uuid) {
+        ServerShootState state = states.remove(uuid);
+        if (state == null || (!state.isFiring && state.shootAnimTimer <= 0f)) {
+            return null;
+        }
+        return new ResetBroadcast(uuid, state.lastX, state.lastY, state.lastZ);
+    }
+
+    /**
+     * Pure outbound plan for {@link PlayerEvent.StartTracking}: the tracked
+     * player's current state, or {@code isFiring=false, shootAnimTimer=0} when
+     * no state exists.
+     *
+     * @param targetUuid the tracked player's UUID
+     * @return the state to send to the new tracker (never {@code null})
+     */
+    public PendingOutbound startTrackingSnapshot(UUID targetUuid) {
+        ServerShootState state = states.get(targetUuid);
+        return state == null
+                ? new PendingOutbound(targetUuid, false, 0f)
+                : new PendingOutbound(targetUuid, state.isFiring, state.shootAnimTimer);
+    }
+
+    /**
+     * {@return whether the player is currently in the server-side firing state}
+     *
+     * @param uuid the player UUID
+     */
+    public boolean isFiring(UUID uuid) {
+        ServerShootState state = states.get(uuid);
+        return state != null && state.isFiring;
+    }
+
+    /**
+     * {@return the server-side animation timer of the player, or {@code 0} when no state exists}
+     *
+     * @param uuid the player UUID
+     */
+    public float shootAnimTimer(UUID uuid) {
+        ServerShootState state = states.get(uuid);
+        return state == null ? 0f : state.shootAnimTimer;
     }
 
     /**
@@ -292,6 +459,23 @@ public final class ShootAnimSyncService {
     }
 
     /**
+     * Explicit reset broadcast planned when a firing player logs out, changes
+     * dimension or dies: {@code isFiring=false, shootAnimTimer=0} sent near the
+     * shooter's last known position.
+     *
+     * @param uuid the leaving player's UUID
+     * @param x    last known shooter x position
+     * @param y    last known shooter y position
+     * @param z    last known shooter z position
+     */
+    public record ResetBroadcast(UUID uuid, double x, double y, double z) {
+        /** {@return the reset packet carried by this plan} */
+        public ShootAnimS2CPacket packet() {
+            return new ShootAnimS2CPacket(uuid, false, 0f);
+        }
+    }
+
+    /**
      * The single outbound animation state scheduled for one player in one
      * tick.
      *
@@ -318,5 +502,11 @@ public final class ShootAnimSyncService {
         private boolean pendingBroadcast;
         /** Peak timer recorded when a shot fired this tick (0 = none). */
         private float pendingAnimTimer;
+        /** Ticks since the last periodic resync while firing. */
+        private int ticksSinceResync;
+        /** Last known shooter position, used for logout/dimension/death false broadcasts. */
+        private double lastX;
+        private double lastY;
+        private double lastZ;
     }
 }

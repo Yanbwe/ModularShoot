@@ -5,9 +5,12 @@ import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.RegisterClientReloadListenersEvent;
+import net.neoforged.neoforge.client.event.RegisterGuiLayersEvent;
 import net.neoforged.neoforge.client.extensions.common.IClientItemExtensions;
 import net.neoforged.neoforge.client.extensions.common.RegisterClientExtensionsEvent;
+import net.neoforged.neoforge.client.gui.VanillaGuiLayers;
 import org.yanbwe.modularshoot.ModularShoot;
+import org.yanbwe.modularshoot.client.hit.HitMarkerOverlay;
 import org.yanbwe.modularshoot.client.render.GunItemRenderer;
 import org.yanbwe.modularshoot.client.render.PluginItemRenderer;
 import org.yanbwe.modularshoot.item.ModularShootItems;
@@ -35,6 +38,10 @@ import org.yanbwe.modularshoot.item.ModularShootItems;
  * the renderer instances are guaranteed to exist. The renderers are also
  * {@code ResourceManagerReloadListener}s; registering them here clears their
  * dynamic texture caches on every resource reload (F3+T).</p>
+ *
+ * <p>{@link #onRegisterGuiLayers} additionally registers the short-lived
+ * crosshair hit marker layer ({@link HitMarkerOverlay}) right above the
+ * vanilla crosshair; the layer draws nothing until a hit packet arrives.</p>
  *
  * <p>This class is not instantiable; all handlers are static
  * {@code @SubscribeEvent} methods on the client mod bus, matching the
@@ -88,5 +95,20 @@ public final class ModularShootClientExtensions {
         if (pluginRenderer != null) {
             event.registerReloadListener(pluginRenderer);
         }
+    }
+
+    /**
+     * Registers the hit marker layer above the vanilla crosshair.
+     *
+     * <p>Fired on the client mod bus during client initialisation; the layer
+     * reads {@link org.yanbwe.modularshoot.client.hit.HitMarkerState}, which is
+     * only armed by incoming hit packets, so it is invisible until a hit
+     * lands.</p>
+     *
+     * @param event the GUI layer registration event
+     */
+    @SubscribeEvent
+    public static void onRegisterGuiLayers(RegisterGuiLayersEvent event) {
+        event.registerAbove(VanillaGuiLayers.CROSSHAIR, HitMarkerOverlay.LAYER_ID, HitMarkerOverlay.INSTANCE);
     }
 }

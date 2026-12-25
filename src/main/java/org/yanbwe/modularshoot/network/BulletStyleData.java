@@ -7,8 +7,7 @@ import org.joml.Vector4f;
 
 /**
  * Content-addressed, client-cacheable payload describing everything about a
- * bullet's <em>visual</em> appearance that is fixed for its whole flight
- * (阶段 2 / 任务 2.3 §全量同步内容寻址).
+ * bullet's <em>visual</em> appearance that is fixed for its whole flight.
  *
  * <p>This is the purely visual projection of a bullet that the server
  * assigns a stable wire id to via {@link BulletStyleContentAddresser}: the
@@ -18,14 +17,14 @@ import org.joml.Vector4f;
  * transmitted exactly once per client — when the fingerprint (see
  * {@link BulletStyleFingerprint}) first changes.</p>
  *
- * <p><b>Snapshot decoupling (审查 E5):</b> the stats/traits/gun-id
+ * <p><b>Snapshot decoupling:</b> the stats/traits/gun-id
  * {@link ClientBulletSnapshot} is <em>not</em> part of this payload — it is
  * per-bullet data (variant pools and third-party effects legitimately vary
  * stats between bullets sharing one visual style) and now travels inline on
  * {@link BulletS2CPacket.FullBulletEntry#snapshot()}. Including it in the
  * fingerprint used to degenerate content addressing into a per-bullet
  * full-payload re-send whenever stats differed. The per-bullet
- * <em>shooter</em> is likewise excluded (审查修复: 跨玩家共享) — it is
+ * <em>shooter</em> is likewise excluded (跨玩家共享) — it is
  * carried inline by {@link BulletS2CPacket.FullBulletEntry#shooterEntityId()}.</p>
  *
  * <p>Per-bullet dynamic state (id, position, direction, shooter entity id,

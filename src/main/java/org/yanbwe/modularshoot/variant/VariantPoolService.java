@@ -26,26 +26,24 @@ import org.yanbwe.modularshoot.registry.variant.VariantDefinition;
 import org.yanbwe.modularshoot.registry.variant.VariantRegistry;
 
 /**
- * Per-shot random variant pool service (机制四 §6.3/§6.4).
+ * Per-shot random variant pool service.
  *
- * <p>Every shot assembles the variant pool live from three sources (规格
- * §6.2 来源表): the gun definition's {@code variants}, each valid installed
+ * <p>Every shot assembles the variant pool live from three sources:
+ * the gun definition's {@code variants}, each valid installed
  * plugin's {@code adds_variants} (same variant declared by several sources
  * sums via {@code merge(id, v, Double::sum)}), and variant ids introduced by
  * {@code registerVariantContributor} weight modifiers — the latter fall back
  * to the variant's own {@code base_weight} when nobody declared them. Each
  * candidate's final weight comes from the three-stage pure function
  * {@link #calculateWeight}; a single roll then picks one variant for one
- * pellet (逐弹丸语义, 规格 §6.4 — the shooting engine calls
- * {@link #rollAndApply} once per pellet, so pellets of one shot may end up
- * with different variants or a normal bullet). No selection (empty pool or
+ * pellet (per-pellet semantics). No selection (empty pool or
  * total weight &le; 0) → 普通弹 (silent). The selected variant rewrites the
  * frozen snapshot: traits merge, stats overwrite only declared keys,
  * {@code damage_type} overrides the ammo preset, and
  * {@code bullet_style_override} is staged for
- * {@code VisualCompositionService} (变体优先, 规格 §6.4).</p>
+ * {@code VisualCompositionService} (variants take priority).</p>
  *
- * <h2>Static facade + lookup seam (测试扩展点)</h2>
+ * <h2>Static facade + lookup seam</h2>
  *
  * <p>The production API is the static methods {@link #roll}, {@link #apply}
  * and {@link #rollAndApply}, which delegate to the shared {@link #INSTANCE}.
@@ -59,10 +57,10 @@ import org.yanbwe.modularshoot.registry.variant.VariantRegistry;
 public class VariantPoolService {
 
     /**
-     * 未声明变体池的枪械的默认"普通子弹"兜底权重（规格 §6.4）。枪械未声明
+     * 未声明变体池的枪械的默认"普通子弹"兜底权重。枪械未声明
      * {@code variants} 时，池中默认存在权重 1.0 的普通弹候选——否则"给普通枪加
      * 50% 火球插件"会因单候选池恒 100% 触发（这不科学）；有兜底后该场景按
-     * {@code 火球权重 : 1.0} 计算概率。
+     * {@code 火球权重: 1.0} 计算概率。
      */
     static final double NORMAL_FALLBACK_WEIGHT = 1.0;
 
@@ -96,8 +94,7 @@ public class VariantPoolService {
     /**
      * Computes a variant's final weight from its base weight and the
      * contributor modifiers, replicating vanilla
-     * {@code AttributeInstance.calculateValue()} semantics in three stages
-     * (规格 §6.3):
+     * {@code AttributeInstance.calculateValue()} semantics in three stages:
      * <ol>
      *   <li>{@code d = baseWeight + Σ ADD_VALUE};</li>
      *   <li>{@code scaled = d + d × Σ ADD_MULTIPLIED_BASE} — the multiplier
@@ -124,14 +121,13 @@ public class VariantPoolService {
                 case ADD_MULTIPLIED_TOTAL -> mulTotal += m.amount();
             }
         }
-        double d = baseWeight + add;             // 阶段一：基础 + 加值
-        double scaled = d + d * mulBase;         // 阶段二：e += d × ADD_MULTIPLIED_BASE（乘 d，与 MC 原版一致）
-        return scaled * (1.0 + mulTotal);        // 阶段三：作用于整体
+        double d = baseWeight + add;             // 基础 + 加值
+        double scaled = d + d * mulBase;         // e += d × ADD_MULTIPLIED_BASE（乘 d，与 MC 原版一致）
+        return scaled * (1.0 + mulTotal);        // 作用于整体
     }
 
     /**
-     * Assembles the per-shot variant pool (审查优化 P3/P4: 每发一次, 逐弹丸
-     * 复用). The pool is re-assembled on every call (no cross-shot cache;
+     * Assembles the per-shot variant pool. The pool is re-assembled on every call (no cross-shot cache;
      * contributors may depend on player/time/world state), but within one
      * shot the shooting engine builds it once and rolls per pellet via
      * {@link #rollFromPool} — previously the whole pool (contributor
@@ -150,11 +146,10 @@ public class VariantPoolService {
     }
 
     /**
-     * Rolls a pre-built pool once (逐弹丸语义, 规格 §6.4 — one call = one
-     * pellet's independent election). Entries whose final weight is
+     * Rolls a pre-built pool once (per-pellet semantics). Entries whose final weight is
      * non-positive were excluded at build time; a gun that declares no
      * {@code variants} carries the default normal-bullet fallback
-     * ({@link #NORMAL_FALLBACK_WEIGHT}, 规格 §6.4). An empty candidate list,
+     * ({@link #NORMAL_FALLBACK_WEIGHT}). An empty candidate list,
      * a declared pool with total weight &le; 0, or a roll landing on the
      * fallback interval all yield {@code Optional.empty()} — the pellet
      * proceeds as a normal bullet (静默).
@@ -180,11 +175,11 @@ public class VariantPoolService {
     }
 
     /**
-     * Assembles the per-shot variant pool and rolls once (逐弹丸语义, 规格
-     * §6.4 — one call = one pellet's independent election). Entries
-     * whose final weight is non-positive are excluded from the candidates;
+     * Assembles the per-shot variant pool and rolls once (per-pellet
+     * semantics). Entries whose final weight is non-positive are excluded
+     * from the candidates;
      * a gun that declares no {@code variants} gets the default normal-bullet
-     * fallback ({@link #NORMAL_FALLBACK_WEIGHT}, 规格 §6.4). An empty
+     * fallback ({@link #NORMAL_FALLBACK_WEIGHT}). An empty
      * candidate list, a declared pool with total weight &le; 0, or a roll
      * landing on the fallback interval all yield {@code Optional.empty()} —
      * the pellet proceeds as a normal bullet (静默).
@@ -215,12 +210,12 @@ public class VariantPoolService {
 
     /**
      * Rolls the variant pool once and applies the winner to the snapshot
-     * (规格 §6.4 逐弹丸语义). The shooting engine calls this once per
+     * The shooting engine calls this once per
      * pellet, so each pellet of a shot gets an independent election. The
      * snapshot it rewrites is typically a per-pellet {@code copy()}; the
      * ammo damage type has already been resolved by {@code buildSnapshot},
      * so a variant's {@code damage_type} overrides the ammo preset
-     * (变体优先). No selection → normal bullet (silent).
+     * (variants take priority). No selection → normal bullet (silent).
      *
      * @param player   the shooting server player (registry access + level random)
      * @param snapshot the frozen per-shot snapshot to rewrite (mutated)
@@ -236,8 +231,7 @@ public class VariantPoolService {
      * Previews the per-shot variant pool without rolling (供
      * {@code /modularshoot variants} 调试命令展示)。Returns every candidate
      * with its final weight, in declaration order, plus the normal-bullet
-     * fallback entry when the gun declares no {@code variants} (规格 §6.4
-     * ). Percentages are derived by the caller: {@code P = finalWeight /
+     * fallback entry when the gun declares no {@code variants}. Percentages are derived by the caller: {@code P = finalWeight /
      * Σ finalWeights}.
      *
      * @param ra      the runtime registry view
@@ -272,7 +266,7 @@ public class VariantPoolService {
      * candidate's final weight via {@link #calculateWeight}, excludes
      * non-positive weights, and adds the normal-bullet fallback interval
      * ({@link #NORMAL_FALLBACK_WEIGHT}) when the gun declares no
-     * {@code variants} (规格 §6.4).
+     * {@code variants}.
      *
      * <p>Every shot reassembles its own pool from scratch. There is no
      * cross-shot cache here: {@link VariantContributor#contribute} receives no
@@ -302,7 +296,7 @@ public class VariantPoolService {
                 total += w;
             }
         }
-        // 普通弹兜底（规格 §6.4）：枪械未声明 variants 时，池中默认存在
+        // 普通弹兜底：枪械未声明 variants 时，池中默认存在
         // NORMAL_FALLBACK_WEIGHT 权重的"普通子弹"候选。roll 落在候选累积权重之外
         // （含本区间）→ 返回 empty（普通弹，静默）。声明了池的枪械无兜底，概率
         // 严格按声明权重计算。
@@ -326,7 +320,7 @@ public class VariantPoolService {
         }
         VariantDefinition variant = def.get();
         variant.traits().forEach(snapshot::setTrait);       // 合并语义：未声明键保留
-        variant.stats().forEach(snapshot::setStat);         // 只覆盖声明键（设计决策 2）
+        variant.stats().forEach(snapshot::setStat);         // 只覆盖声明键
         variant.damageType().ifPresent(id -> applyDamageType(variantId, id, ra, snapshot));
         variant.bulletStyleOverride().ifPresent(snapshot::setVariantStyleOverride);
     }
@@ -363,7 +357,7 @@ public class VariantPoolService {
 
     /**
      * Resolves a variant-declared damage type id to its holder and overwrites
-     * the snapshot's damage type (变体优先, 规格 §6.4). An unregistered id is
+     * the snapshot's damage type (variants take priority). An unregistered id is
      * skipped with a WARN.
      */
     private void applyDamageType(
@@ -381,7 +375,7 @@ public class VariantPoolService {
     }
 
     /**
-     * Assembles the per-shot pool (规格 §6.2 来源表): gun {@code variants}
+     * Assembles the per-shot pool: gun {@code variants}
      * first, then every valid installed plugin's {@code adds_variants}
      * (missing definitions skipped, mirroring
      * {@code AttributeModifierService.addPluginModifiers}), summing shared
@@ -397,7 +391,7 @@ public class VariantPoolService {
             RegistryAccess ra, GunDefinition gunDef, GunData gunData,
             Map<ResourceLocation, List<AttributeModifier>> contribMods) {
         Map<ResourceLocation, Double> pool = new LinkedHashMap<>(gunDef.variants());
-        // 审查优化（任务 1.2）：每个已安装插件只解析一次 PluginDefinition——
+        // 每个已安装插件只解析一次 PluginDefinition——
         // 先一次性收集 valid plugin definitions，循环内直接复用定义，不再对
         // 每个实例二次调用 PluginRegistry.getPlugin（旧实现先
         // filterValidPlugins 查一遍、循环内又 getPlugin 查一遍）。
@@ -432,8 +426,7 @@ public class VariantPoolService {
     }
 
     /**
-     * One candidate of the per-shot pool preview (规格 §6.4，供
-     * {@code /modularshoot variants} 调试命令展示).
+     * One candidate of the per-shot pool preview.
      *
      * @param variantId       the variant id; {@code null} for the implicit
      *                        normal-bullet fallback entry
@@ -448,7 +441,7 @@ public class VariantPoolService {
     }
 
     /**
-     * The per-shot assembled variant pool (审查优化 P3/P4): the candidate
+     * The per-shot assembled variant pool: the candidate
      * list with positive final weights, the total weight (normal-bullet
      * fallback included when applicable) and whether the fallback applies.
      * Built once per shot by {@link #buildPool} and rolled per pellet by

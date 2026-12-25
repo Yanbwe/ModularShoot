@@ -23,7 +23,7 @@ import org.yanbwe.modularshoot.registry.Trait;
  * {@link TraitValidation} carrying a warning marker. The actual degradation
  * handling (e.g. falling back to a default colour, hiding the entry from
  * tooltips) is deferred to the tooltip/render layer. This class only
- * <em>marks</em> the problem (设计文档 §definition-loss degradation).</p>
+ * <em>marks</em> the problem.</p>
  *
  * <p>Unlike {@link AttributeMetaDatapackLoader}, traits do not bind to an
  * external vanilla registry, so there is no cross-registry resolution to
@@ -82,7 +82,14 @@ public final class TraitDatapackLoader {
         if (warning.isEmpty()) {
             return TraitValidation.ok(trait);
         }
-        DatapackErrorHandler.logReferenceWarning(traitId, warning.get());
+        colorWarning.ifPresent(text -> DatapackErrorHandler.logReferenceWarning(
+                traitId, "/color", text));
+        nameWarning.ifPresent(text -> DatapackErrorHandler.logReferenceWarning(
+                traitId, "/name", text));
+        briefWarning.ifPresent(text -> DatapackErrorHandler.logReferenceWarning(
+                traitId, "/brief", text));
+        priorityWarning.ifPresent(text -> DatapackErrorHandler.logReferenceWarning(
+                traitId, "/priority", text));
         return TraitValidation.warned(trait, warning.get());
     }
 

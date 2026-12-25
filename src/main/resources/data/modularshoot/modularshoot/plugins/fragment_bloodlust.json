@@ -1,0 +1,54 @@
+{
+  "tags": [
+    "c:support"
+  ],
+  "item_icon": "modularshoot:textures/plugins/fragment_bloodlust.png",
+  "traits": {
+    "modularshoot:example_bloodlust": true
+  },
+  "modifiers": [
+    {
+      "attribute": "modularshoot:hit_damage",
+      "operation": "multiply",
+      "value": 0.15
+    }
+  ],
+  "bullet_style": {
+    "modifiers": [
+      {
+        "type": "tint",
+        "color": [
+          0.85,
+          0.15,
+          0.15,
+          1.0
+        ]
+      },
+      {
+        "type": "attach_layer",
+        "render_mode": "billboard",
+        "texture": "modularshoot:textures/bullet/default.png",
+        "follow_rotation": true,
+        "follow_scale": true,
+        "offset": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": 0.9,
+        "tint": [
+          0.85,
+          0.15,
+          0.15,
+          0.7
+        ]
+      }
+    ]
+  },
+  "name": "lang:modularshoot.example.plugin.fragment_bloodlust",
+  "brief": "lang:modularshoot.example.plugin.fragment_bloodlust.brief",
+  "description": "lang:modularshoot.example.plugin.fragment_bloodlust.desc",
+  "extra_values": {
+    "modularrarity:rarity": 1
+  }
+}

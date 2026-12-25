@@ -12,8 +12,8 @@ import org.yanbwe.modularshoot.client.config.ModularShootClientConfig;
 public class ModularShootClient {
     public ModularShootClient(ModContainer container) {
         container.registerExtensionPoint(IConfigScreenFactory.class, ConfigurationScreen::new);
-        // First client config: near-camera bullet translucency (系统七
-        // §近相机距离透明度). Editable from Options → Mods → ModularShoot.
+        // First client config: near-camera bullet translucency.
+        // Editable from Options → Mods → ModularShoot.
         container.registerConfig(ModConfig.Type.CLIENT, ModularShootClientConfig.SPEC);
     }
 }

@@ -10,10 +10,12 @@ import org.slf4j.LoggerFactory;
 
 /**
  * Manages the three-phase load order of the ModularShoot registration
- * pipeline (设计文档 §加载顺序, line 2299).
+ * pipeline.
  *
- * <p>The framework populates its seven dynamic registries in a strict
- * sequence of phases:</p>
+ * <p>The framework populates its ten dynamic registries ({@code guns},
+ * {@code plugins}, {@code plugin_types}, {@code traits}, {@code states},
+ * {@code attribute_meta}, {@code variants}, {@code gun_items},
+ * {@code plugin_items}, {@code shooters}) in a strict sequence of phases:</p>
  * <ol>
  *   <li>{@link LoadPhase#PRESET} &mdash; framework preset content: the
  *       ten {@code Attribute} bodies registered via
@@ -39,14 +41,13 @@ import org.slf4j.LoggerFactory;
  * and the callback list use thread-safe containers
  * ({@link ConcurrentHashMap#newKeySet()} and {@link CopyOnWriteArrayList})
  * so that read-only queries from any thread are safe and callback
- * registration during init is safely published to the loader thread
- * (设计文档 §注册表并发策略).</p>
+ * registration during init is safely published to the loader thread.</p>
  *
  * <p>The current phase is stored in a {@code volatile} field so that
  * reads by datapack loaders observe the latest write.</p>
  *
  * <p>This class is not instantiable. All methods are static and each is
- * under 50 lines (设计文档 §函数&lt;50行).</p>
+ * under 50 lines.</p>
  *
  * @see RegistrationCoordinator
  */
@@ -77,7 +78,7 @@ public final class LoadOrderManager {
 
     /**
      * The three sequential phases of the ModularShoot registration
-     * pipeline (设计文档 §加载顺序).
+     * pipeline.
      *
      * <p>Constants are declared in execution order; {@link #ordinal()}
      * therefore reflects the phase sequence and is used by
@@ -105,7 +106,7 @@ public final class LoadOrderManager {
          * {@code DeferredRegister}, the ten {@code attribute_meta}
          * entries, and the built-in {@code bullet_damage} damage type.
          * This content is baked into the mod jar and never changes at
-         * runtime (设计文档 §加载顺序, line 2299).</p>
+         * runtime.</p>
          */
         PRESET,
 
@@ -115,8 +116,7 @@ public final class LoadOrderManager {
          * <p>Add-on mods register entries programmatically during mod
          * init. Every id claimed in this phase is tracked by
          * {@link RegistrationCoordinator#markJavaApiRegistered} so that
-         * later datapack entries cannot override them (设计文档
-         * §注册冲突与覆盖).</p>
+         * later datapack entries cannot override them.</p>
          */
         JAVA_API,
 
@@ -128,8 +128,7 @@ public final class LoadOrderManager {
          * {@code data/<namespace>/modularshoot/<registry>/}. Datapack-vs-
          * datapack priority is resolved by {@code pack.mcmeta} ordering;
          * Java-API-vs-datapack conflicts are resolved by
-         * {@link RegistrationCoordinator#attemptDatapackOverride}
-         * (设计文档 §加载顺序, line 2299).</p>
+         * {@link RegistrationCoordinator#attemptDatapackOverride}.</p>
          */
         DATAPACK
     }
@@ -170,8 +169,7 @@ public final class LoadOrderManager {
      *
      * <p>The callbacks are invoked in registration order. Each callback
      * receives the completed phase, allowing it to emit a log summary
-     * (e.g. counting registered entries, reporting skipped conflicts)
-     * (设计文档 §容错优先 &mdash; summary log after load).</p>
+     * (e.g. counting registered entries, reporting skipped conflicts).</p>
      *
      * @param phase the phase to mark complete; must not be {@code null}
      */
@@ -240,8 +238,7 @@ public final class LoadOrderManager {
      *
      * <p>Callbacks fire in registration order. Safe to call during mod
      * common-setup; the {@link CopyOnWriteArrayList} ensures the callback
-     * list is safely published to the loader thread (设计文档
-     * §注册表并发策略).</p>
+     * list is safely published to the loader thread.</p>
      *
      * @param callback the callback to register; must not be {@code null}
      */
@@ -258,7 +255,7 @@ public final class LoadOrderManager {
      * framework reset. Under normal runtime conditions the load order is
      * driven once per world load and should not be reset.</p>
      */
-    public static void reset() {
+    static void reset() {
         currentPhase = LoadPhase.PRESET;
         COMPLETED_PHASES.clear();
     }

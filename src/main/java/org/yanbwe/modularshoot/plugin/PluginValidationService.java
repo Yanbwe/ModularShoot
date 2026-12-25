@@ -9,6 +9,8 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import org.yanbwe.modularshoot.ModularShoot;
+import org.yanbwe.modularshoot.api.ApiErrorCode;
+import org.yanbwe.modularshoot.api.ApiResult;
 import org.yanbwe.modularshoot.component.GunData;
 import org.yanbwe.modularshoot.component.ModularShootDataComponents;
 import org.yanbwe.modularshoot.component.PluginInstance;
@@ -16,8 +18,7 @@ import org.yanbwe.modularshoot.component.PluginInstance;
 /**
  * Validation service for plugin installation.
  *
- * <p>Provides two concerns used by the install pipeline (设计文档 §安装交互
- * and §自定义安装校验):</p>
+ * <p>Provides two concerns used by the install pipeline:</p>
  *
  * <ul>
  *   <li>{@link #checkExclusiveGroup} &mdash; a pure framework check that
@@ -57,15 +58,17 @@ public final class PluginValidationService {
      *
      * <p>Registered validators are executed by {@link #runCustomValidators}
      * after the framework default validation passes. The first validator that
-     * returns a failing {@link ValidationResult} aborts the installation.</p>
+     * returns a failing {@link ApiResult} aborts the installation.</p>
      *
      * <p>Safe to call during mod common-setup; the underlying list is
      * thread-safe.</p>
      *
      * @param validator the validator to register; must not be {@code null}
      */
-    public static void registerPluginValidator(PluginValidator validator) {
+    public static org.yanbwe.modularshoot.registry.RegistrationHandle registerPluginValidator(PluginValidator validator) {
+        java.util.Objects.requireNonNull(validator, "validator");
         VALIDATORS.add(validator);
+        return org.yanbwe.modularshoot.registry.RegistrationHandle.of("plugin_validators", null, () -> VALIDATORS.remove(validator));
     }
 
     /**
@@ -76,15 +79,13 @@ public final class PluginValidationService {
      * {@code gun_data} component and queries each installed plugin's
      * {@link PluginDefinition} via {@link PluginRegistry} to compare
      * {@code exclusiveGroup} values. Two plugins whose exclusive groups are
-     * both present and equal cannot coexist on the same gun (设计文档
-     * §插件互斥组). A plugin with an absent exclusive group is unrestricted
+     * both present and equal cannot coexist on the same gun. A plugin with an absent exclusive group is unrestricted
      * and never triggers a conflict.</p>
      *
      * <p>When an installed plugin's definition can no longer be resolved in
      * the registry (e.g. its owning mod was removed), it is skipped: a
      * missing definition cannot prove a conflict, so the check is lenient.
-     * This matches the framework's "definition-lost degradation" policy
-     * (设计文档 §安装交互).</p>
+     * This matches the framework's "definition-lost degradation" policy.</p>
      *
      * @param gun            the target gun item stack; when it carries no
      *                       {@code gun_data} the check trivially passes
@@ -92,23 +93,25 @@ public final class PluginValidationService {
      *                       group is being checked
      * @param registryAccess the runtime registry view used to resolve
      *                       installed plugins' definitions
-     * @return {@link ValidationResult#success()} when no conflict exists or
-     *         the candidate has no exclusive group; otherwise a failing
-     *         {@link ValidationResult} whose message names the already-installed
-     *         plugin's readable name (falling back to the group id), localized
-     *         via {@code modularshoot.install.error.exclusive_group}
+     * @return {@link ApiResult#success()} when no conflict exists or the
+     *         candidate has no exclusive group; otherwise a failed
+     *         {@link ApiResult} with {@link ApiErrorCode#LOCKED} or
+     *         {@link ApiErrorCode#ALREADY_INSTALLED}, whose message names the
+     *         already-installed plugin's readable name (falling back to the
+     *         group id), localized via
+     *         {@code modularshoot.install.error.exclusive_group}
      */
-    public static ValidationResult checkExclusiveGroup(
+    public static ApiResult<Void> checkExclusiveGroup(
             ItemStack gun,
             PluginDefinition newPluginDef,
             RegistryAccess registryAccess) {
         Optional<String> newGroup = newPluginDef.exclusiveGroup();
         if (newGroup.isEmpty()) {
-            return ValidationResult.success();
+            return ApiResult.success();
         }
         GunData gunData = gun.get(ModularShootDataComponents.GUN_DATA.get());
         if (gunData == null) {
-            return ValidationResult.success();
+            return ApiResult.success();
         }
         String group = newGroup.get();
         for (PluginInstance installed : gunData.installedPlugins()) {
@@ -119,29 +122,30 @@ public final class PluginValidationService {
             }
             Optional<String> installedGroup = installedDef.get().exclusiveGroup();
             if (installedGroup.isPresent() && installedGroup.get().equals(group)) {
-                // P3 fix: 冲突报错带上已安装插件的可读名——玩家看到
-                // "与已安装插件 §b精密枪管 互斥" 而不是原始英文 + 技术组 id。
-                // Component.literal 保留 § 格式码（name 字段支持颜色代码）；
+                // 冲突报错带上已安装插件的可读名——玩家看到
+                // "与已安装插件 <颜色码>精密枪管 互斥" 而不是原始英文 + 技术组 id。
+                // Component.literal 保留颜色格式码（name 字段支持颜色代码）；
                 // 名字缺失时回退显示互斥组 id。
                 String displayName = installedDef.get().name()
                         .filter(s -> !s.isEmpty())
                         .orElse(group);
-                return ValidationResult.error(Component.translatable(
+                ApiErrorCode code = PluginLockService.isPluginLocked(gun, installed.instanceUuid())
+                        ? ApiErrorCode.LOCKED : ApiErrorCode.ALREADY_INSTALLED;
+                return ApiResult.failure(code, Component.translatable(
                         "modularshoot.install.error.exclusive_group",
                         Component.literal(displayName)));
             }
         }
-        return ValidationResult.success();
+        return ApiResult.success();
     }
 
     /**
      * Runs every registered custom validator against the candidate plugin.
      *
      * <p>Validators are executed in registration order. Iteration
-     * short-circuits on the first failing result: per the design contract
-     * "any validator returning failure aborts the installation" (设计文档
-     * §自定义安装校验), remaining validators are not run once a failure is
-     * observed.</p>
+     * short-circuits on the first failing result: any validator returning
+     * failure aborts the installation, and remaining validators are not run
+     * once a failure is observed.</p>
      *
      * <p>Exception isolation: a validator that throws an exception is logged
      * and skipped; the remaining validators still run and the failure
@@ -157,13 +161,13 @@ public final class PluginValidationService {
      *                       for data-driven checks
      * @return {@link Optional#empty()} when all registered validators pass
      *         (or when none are registered); otherwise an {@link Optional}
-     *         containing the first failing {@link ValidationResult}, whose
-     *         error message should be shown to the player
+     *         containing the first failing {@link ApiResult}, whose error
+     *         code and message should be shown to the player
      */
-    public static Optional<ValidationResult> runCustomValidators(
+    public static Optional<ApiResult<Void>> runCustomValidators(
             ItemStack gun, ResourceLocation pluginId, Player player, RegistryAccess registryAccess) {
         for (PluginValidator validator : VALIDATORS) {
-            ValidationResult result;
+            ApiResult<Void> result;
             try {
                 result = validator.validate(player, gun, pluginId, registryAccess);
             } catch (Exception e) {
@@ -171,7 +175,10 @@ public final class PluginValidationService {
                         "PluginValidator threw an exception; skipping this validator", e);
                 continue;
             }
-            if (!result.valid()) {
+            if (result == null) {
+                result = ApiResult.failure(ApiErrorCode.INTERNAL_ERROR, Component.translatable("modularshoot.install.error.generic"));
+            }
+            if (result.isFailure()) {
                 return Optional.of(result);
             }
         }

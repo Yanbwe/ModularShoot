@@ -17,8 +17,7 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.ResourceLocation;
 
 /**
- * Server-to-client bullet sync packet (设计文档 §BulletS2CPacket / §同步策略;
- * 阶段 2 / 任务 2.3 §全量同步内容寻址).
+ * Server-to-client bullet sync packet.
  *
  * <p>Sent by the server every tick (via {@code BulletSyncService}) to inform
  * clients of bullet state changes within their render distance. The server
@@ -27,7 +26,7 @@ import net.minecraft.resources.ResourceLocation;
  * render-distance culling, so a player never receives bullets they cannot
  * see.</p>
  *
- * <p><b>Incremental sync (设计文档 §同步策略, lines 2042-2043):</b> the first
+ * <p><b>Incremental sync:</b> the first
  * packet for a bullet carries full information (id, position, direction,
  * visual style, size, shooter); subsequent update packets carry only the id
  * and the current position/direction. The packet therefore splits entries
@@ -45,7 +44,7 @@ import net.minecraft.resources.ResourceLocation;
  *       corresponding render objects.</li>
  * </ul>
  *
- * <p><b>Content-addressed visual style (阶段 2 / 任务 2.3).</b> The full
+ * <p><b>Content-addressed visual style.</b> The full
  * visual style (texture / model / render mode / scale / tint / attach layers)
  * and the stats/traits snapshot are <em>flight-invariant</em> for a bullet.
  * Instead of re-transmitting them on every full entry (including the periodic
@@ -69,7 +68,7 @@ import net.minecraft.resources.ResourceLocation;
  * payload is still content-addressed: only style ids the client does not yet
  * know are re-sent in full.</p>
  *
- * <p><b>Short-life guarantee (设计文档 §短寿命子弹保证, line 1276):</b> the
+ * <p><b>Short-life guarantee:</b> the
  * sync service marks every bullet created this tick and includes them in
  * {@link #newBullets()} at the end of the tick — even if the bullet was
  * already removed by collision in the same Pre simulation step.</p>
@@ -97,7 +96,7 @@ public record BulletS2CPacket(
             new CustomPacketPayload.Type<>(
                     ResourceLocation.fromNamespaceAndPath(ModularShoot.MODID, "bullet_s2c"));
 
-    /** Shared empty extension-bytes payload for entries without extra data (审查 E4). */
+    /** Shared empty extension-bytes payload for entries without extra data. */
     private static final byte[] NO_EXTRA = new byte[0];
 
     /**
@@ -175,7 +174,7 @@ public record BulletS2CPacket(
     }
 
     /**
-     * Reads a varint list count with a defensive upper bound (审查 R2): the
+     * Reads a varint list count with a defensive upper bound: the
      * count can never legitimately exceed the remaining readable bytes
      * because every entry consumes at least one byte. A corrupted or
      * malicious packet claiming a huge count is rejected instead of
@@ -206,7 +205,7 @@ public record BulletS2CPacket(
      * two known modes) map to {@code BILLBOARD} so the wire never carries an
      * out-of-range ordinal.
      */
-    /** serializedName &rarr; ordinal, precomputed once (审查优化 P12: 每次线性扫 → O(1)). */
+    /** serializedName &rarr; ordinal, precomputed once (每次线性扫 → O(1)). */
     private static final Map<String, Byte> RENDER_MODE_ORDINALS = buildRenderModeOrdinals();
 
     private static Map<String, Byte> buildRenderModeOrdinals() {
@@ -230,7 +229,7 @@ public record BulletS2CPacket(
      * to its serialized name, defensively mapping any out-of-range value
      * (malicious or corrupted packet) to {@code BILLBOARD} so decode never
      * throws {@link ArrayIndexOutOfBoundsException} from a direct
-     * {@code values()[byte]} index (阶段 7 / 任务 7.1).
+     * {@code values()[byte]} index.
      *
      * <p>Package-private for direct unit testing; the decision is pure.</p>
      *
@@ -332,7 +331,7 @@ public record BulletS2CPacket(
     }
 
     /**
-     * Writes an extension-bytes payload (审查 E4): a bounded varint length
+     * Writes an extension-bytes payload: a bounded varint length
      * followed by the raw bytes. An empty payload costs one varint byte.
      *
      * @param buf   the target buffer
@@ -346,8 +345,8 @@ public record BulletS2CPacket(
     }
 
     /**
-     * Reads an extension-bytes payload written by {@link #encodeExtra}
-     * (审查 E4), with the same defensive bound as the entry counts
+     * Reads an extension-bytes payload written by {@link #encodeExtra},
+     * with the same defensive bound as the entry counts
      * ({@link #readBoundedCount}).
      *
      * @param buf the source buffer
@@ -369,7 +368,7 @@ public record BulletS2CPacket(
      * Encodes the content-addressed style payload: nullable texture, nullable
      * model, render mode ordinal, render scale, composed tint (white sentinel
      * collapses to {@code null}), and the layer list. The per-bullet snapshot
-     * is <em>not</em> part of the style payload (审查 E5) — it travels inline
+     * is <em>not</em> part of the style payload — it travels inline
      * on the full entry.
      *
      * @param buf   the target buffer
@@ -488,7 +487,7 @@ public record BulletS2CPacket(
      * 3 direction floats. Visual style is omitted (already known from the
      * initial full entry / cached by style id).
      *
-     * <p>Positions use doubles to match the full-entry precision (审查 R3):
+     * <p>Positions use doubles to match the full-entry precision:
      * float positions drift over one block beyond |16M| coordinates and the
      * double&rarr;float hand-off produced a visible position step on the
      * first delta after a full entry. Directions stay float: they are unit
@@ -606,7 +605,7 @@ public record BulletS2CPacket(
      * and stats/traits snapshot are content-addressed: {@link #styleId()}
      * references the client's cache and {@link #style()} carries the full
      * {@link BulletStyleData} payload only on the first transmission of that
-     * style id to a client (阶段 2 / 任务 2.3).</p>
+     * style id to a client.</p>
      *
      * @param bulletId        unique-per-dimension bullet id, correlating 1:1
      *                        with the server {@code BulletRecord}
@@ -621,10 +620,8 @@ public record BulletS2CPacket(
      *                        when the bullet is ownerless (independent
      *                        firing from traps etc.)
      * @param snapshot        this bullet's client-side stats/traits/gun-id
-     *                        projection, consumed by visual-tick hooks
-     *                        (审查 E5 — decoupled from the content-addressed
-     *                        style payload because stats legitimately vary
-     *                        per bullet); never {@code null}
+     *                        projection, consumed by visual-tick hooks;
+     * never {@code null}
      * @param styleId         stable content-addressed wire id referencing the
      *                        client's cached {@link BulletStyleData}
      * @param style           the full style payload when this transmission is
@@ -632,7 +629,7 @@ public record BulletS2CPacket(
      *                        {@code null} when the client already has it
      *                        cached
      * @param extra           third-party extension bytes contributed via
-     *                        {@link BulletSyncExtraRegistry} (审查 E4); an
+     *                        {@link BulletSyncExtraRegistry}; an
      *                        empty array when no provider contributes data
      */
     public record FullBulletEntry(
@@ -650,7 +647,7 @@ public record BulletS2CPacket(
             byte[] extra) {
 
         /**
-         * Convenience constructor without extension bytes (审查 E4):
+         * Convenience constructor without extension bytes:
          * equivalent to passing an empty {@code extra} payload.
          */
         public FullBulletEntry(
@@ -667,7 +664,7 @@ public record BulletS2CPacket(
          * flattening of {@link org.yanbwe.modularshoot.bullet.ComposedBulletStyle.LayerEntry}
          * (renderMode + texture/model, follow flags, offset XYZ, scale, tint
          * RGBA) so the wire form is compact and forward-typed (no nested
-         * Vector4f/Vec3). See spec §4.3 LayerEntry.
+         * Vector4f/Vec3).
          *
          * @param renderMode      {@code "billboard"} or {@code "3d"} tag
          * @param texture         billboard texture path, {@code null} for 3d
@@ -698,8 +695,7 @@ public record BulletS2CPacket(
     /**
      * Serialized description of a single bullet carrying only <em>position
      * and direction</em> — used for already-known bullets whose state has
-     * changed since the last sync (设计文档 §同步策略, line 2043: "后续更新包
-     * 仅包含 ID 和位置变化量").
+     * changed since the last sync.
      *
      * <p>Visual style (content-addressed by {@link FullBulletEntry} via
      * {@code styleId}) and shooter are omitted: the client already has them
@@ -711,7 +707,7 @@ public record BulletS2CPacket(
      * deltas) so a dropped packet does not desynchronise subsequent updates;
      * a periodic {@link #forceFullSync()} corrects any residual drift.</p>
      *
-     * <p><b>Wire precision (审查 R3):</b> the id is written as a varint;
+     * <p><b>Wire precision:</b> the id is written as a varint;
      * positions are written as {@code double} to match full-entry precision
      * at far coordinates, while the unit-vector direction components stay
      * {@code float} (sub-pixel precision in [-1, 1]).</p>
@@ -725,7 +721,7 @@ public record BulletS2CPacket(
      * @param dirY     current normalized direction y component
      * @param dirZ     current normalized direction z component
      * @param extra    third-party extension bytes contributed via
-     *                 {@link BulletSyncExtraRegistry} (审查 E4); an empty
+     *                 {@link BulletSyncExtraRegistry}; an empty
      *                 array when no provider contributes data
      */
     public record DeltaBulletEntry(
@@ -739,7 +735,7 @@ public record BulletS2CPacket(
             byte[] extra) {
 
         /**
-         * Convenience constructor without extension bytes (审查 E4):
+         * Convenience constructor without extension bytes:
          * equivalent to passing an empty {@code extra} payload.
          */
         public DeltaBulletEntry(

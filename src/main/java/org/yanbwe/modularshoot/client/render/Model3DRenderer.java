@@ -30,7 +30,7 @@ import org.joml.Vector4f;
 
 /**
  * Renders a bullet as a vanilla static JSON model, oriented along its flight
- * direction (设计文档 §渲染模式, line 1225; §渲染流程, line 1241).
+ * direction.
  *
  * <p>This is the {@code 3d} render-mode pipeline. It loads a vanilla
  * {@link BakedModel} (the same format used by vanilla item/block models —
@@ -50,7 +50,7 @@ import org.joml.Vector4f;
  * its built-in missing model (the black-and-purple cube), so rendering never
  * crashes.</p>
  *
- * <p><b>Registration requirement (E-02):</b> a standalone JSON model is only
+ * <p><b>Registration requirement:</b> a standalone JSON model is only
  * present in the model manager's baked registry if something references it.
  * Bullet models must therefore be registered for baking separately — e.g.
  * via NeoForge's additional-model registration
@@ -73,7 +73,7 @@ import org.joml.Vector4f;
  * non-fatal degradation. Model registration will be handled in a future
  * milestone via a resource-convention scan (registering all JSON files under
  * a conventional path such as {@code assets/<namespace>/models/bullet/}).
- * See 设计文档 §模型 for the documented rationale.</p>
+ * See the direction and scale conventions below for the rationale.</p>
  *
  * <h2>Direction rotation</h2>
  * <p>The model's forward axis is assumed to be local {@code +Z}. Two Euler
@@ -113,7 +113,7 @@ public final class Model3DRenderer {
      *
      * <p>Uses {@link RenderType#entityCutoutNoCull(ResourceLocation)} with
      * {@link TextureAtlas#LOCATION_BLOCKS} rather than {@link RenderType#cutout()}
-     * (W23). The vanilla {@code cutout()} render type is designed for world
+     * The vanilla {@code cutout()} render type is designed for world
      * chunk rendering: it uses the {@code BLOCK} vertex format (no overlay
      * element) and is flushed during the chunk render pass. The entity
      * variant uses the {@code NEW_ENTITY} vertex format (position, color, uv,
@@ -132,8 +132,7 @@ public final class Model3DRenderer {
     private static final RenderType RENDER_TYPE = RenderType.entityCutoutNoCull(TextureAtlas.LOCATION_BLOCKS);
 
     /**
-     * Translucent render type for near-camera bullets (系统八
-     * §近相机距离透明度) — {@code entityTranslucent} with the block atlas, no
+     * Translucent render type for near-camera bullets — {@code entityTranslucent} with the block atlas, no
      * face culling and {@code TRANSLUCENT_TRANSPARENCY} blending, used only
      * when the distance fade makes the bullet visibly translucent. The
      * boolean argument only controls the outline-shader property
@@ -154,7 +153,7 @@ public final class Model3DRenderer {
     private static final BlockPos.MutableBlockPos LIGHT_POS = new BlockPos.MutableBlockPos();
 
     /**
-     * Upper bound on cached baked models (审查优化: 渲染热路径对象复用). Plugin
+     * Upper bound on cached baked models (渲染热路径对象复用). Plugin
      * installs/uninstalls produce new model paths, so a bounded cache keeps
      * long-forgotten bullet models from accumulating; each insert over the
      * limit evicts the least-recently-used entry.
@@ -163,7 +162,7 @@ public final class Model3DRenderer {
 
     /**
      * Cached baked models keyed by the raw model location from
-     * {@link BulletRenderObject}, in access-order LRU (审查优化: 渲染热路径对象
+     * {@link BulletRenderObject}, in access-order LRU (渲染热路径对象
      * 复用). Backed by {@link DynamicGunTextureCache.LruStore} — the same bounded
      * container used by the texture cache — so a hit refreshes recency and an
      * insert over {@link #MODEL_CACHE_MAX_ENTRIES} evicts the least-recently-used
@@ -177,7 +176,7 @@ public final class Model3DRenderer {
 
     /**
      * Shared {@link RandomSource} reused by the translucent draw path instead of
-     * allocating a fresh one per render (审查优化: 渲染热路径对象复用). Vanilla quad
+     * allocating a fresh one per render (渲染热路径对象复用). Vanilla quad
      * iteration passes a {@link RandomSource} to {@link BakedModel#getQuads}; the
      * seed is fixed to {@code 42L} to match the original per-call behaviour, so
      * results are identical to the previous {@code RandomSource.create()} path.
@@ -196,7 +195,7 @@ public final class Model3DRenderer {
     /**
      * Returns the single shared {@link RandomSource} used by the translucent
      * draw path, so it is reused across renders instead of being created per
-     * call (审查优化: 渲染热路径对象复用). Package-private for the allocation
+     * call (渲染热路径对象复用). Package-private for the allocation
      * regression test.
      *
      * @return the shared random source, never {@code null}
@@ -225,7 +224,7 @@ public final class Model3DRenderer {
      * accepted for pipeline symmetry with the billboard renderer but is not
      * used here.</p>
      *
-     * <p><b>Near-camera translucency</b> (系统七 §近相机距离透明度): when
+     * <p><b>Near-camera translucency</b>: when
      * {@code composedTint.w × distanceAlpha} drops below 1 the bullet is
      * drawn through the translucent render type with per-quad alpha; bullets
      * at full opacity keep the original cutout path unchanged. The tint held
@@ -239,7 +238,7 @@ public final class Model3DRenderer {
      * @param interpolatedPos the bullet's interpolated world position — used
      *                       for the light lookup so lighting tracks the
      *                       drawn (interpolated) position, not the raw tick
-     *                       position (稳健性修复). A JOML {@link Vector3d} from
+     *                       position. A JOML {@link Vector3d} from
      *                       the dispatcher's reusable scratch buffer so the
      *                       caller does not allocate a {@code Vec3} per bullet.
      * @param distanceAlpha  the distance-based opacity multiplier in
@@ -264,7 +263,7 @@ public final class Model3DRenderer {
         }
 
         // Composed tint (null = white identity sentinel) multiplied into the
-        // model's vertex colour (设计规格 §4.5).
+        // model's vertex colour.
         Vector4f tint = renderObject.getComposedTint() != null
                 ? renderObject.getComposedTint() : WHITE_TINT;
         // Multiplicative fade: an already-translucent tint stays translucent
@@ -448,7 +447,7 @@ public final class Model3DRenderer {
 
     /**
      * Draws a baked model with per-quad alpha through the translucent render
-     * type (系统七 §近相机距离透明度).
+     * type.
      *
      * <p>The vanilla {@link ModelBlockRenderer#renderModel} has no alpha
      * parameter — its internal {@code putBulkData} hardcodes {@code 1.0F}

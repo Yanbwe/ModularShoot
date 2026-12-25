@@ -16,8 +16,7 @@ import org.yanbwe.modularshoot.util.GunRecognition;
  *
  * <p>Other mods use this service to lock or unlock a specific installed plugin
  * instance by its {@code instanceUuid}, and to query the current lock state.
- * A locked plugin is skipped by non-forced uninstall operations (设计文档
- * §插件锁定 API).</p>
+ * A locked plugin is skipped by non-forced uninstall operations.</p>
  *
  * <p>All operations locate the target plugin by its stable instance uuid
  * rather than by list index. The installed-plugins list is ordered by install
@@ -37,7 +36,7 @@ import org.yanbwe.modularshoot.util.GunRecognition;
  * <p>The {@link #setPluginLocked(ItemStack, UUID, boolean, RegistryAccess)}
  * overload additionally calls
  * {@link AttributeModifierService#refreshModifiers} after the update, honouring
- * the design's refresh-trigger-point list (设计文档 §组件刷新时机). The
+ * the design's refresh-trigger-point list. The
  * deprecated {@link #setPluginLocked(ItemStack, UUID, boolean)} overload skips
  * the refresh because a lock-state change does not alter which modifiers are
  * active; callers without a {@link RegistryAccess} may use it safely.</p>
@@ -50,8 +49,7 @@ public final class PluginLockService {
     /**
      * Locks or unlocks a specific installed plugin instance on a gun stack,
      * then refreshes the {@code ATTRIBUTE_MODIFIERS} component so the stack
-     * stays consistent with the design's trigger-point list (设计文档
-     * §组件刷新时机).
+     * stays consistent with the design's trigger-point list.
      *
      * <p>This is the preferred overload: it follows the same pattern as
      * {@link org.yanbwe.modularshoot.plugin.PluginInstallService} and
@@ -96,8 +94,7 @@ public final class PluginLockService {
      * <p><strong>This overload does not refresh attribute modifiers.</strong>
      * It is retained for backward compatibility with callers that do not have
      * a {@link RegistryAccess} available; gun recognition therefore uses the
-     * degraded channel (component + Java-API binding only, 设计规格 物品绑定
-     * 系统 §4.1). Because a lock-state change does not
+     * degraded channel (component + Java-API binding only). Because a lock-state change does not
      * alter which modifiers are active (a locked plugin still contributes its
      * modifiers &mdash; lock only prevents non-forced uninstall), skipping the
      * refresh is safe in practice: the modifier set on the stack remains
@@ -106,8 +103,7 @@ public final class PluginLockService {
      *
      * <p>Callers that have a {@link RegistryAccess} should prefer
      * {@link #setPluginLocked(ItemStack, UUID, boolean, RegistryAccess)} to
-     * fully honour the design's refresh-trigger-point list (设计文档
-     * §组件刷新时机).</p>
+     * fully honour the design's refresh-trigger-point list.</p>
      *
      * @param gun          the gun item stack to modify (mutated on success)
      * @param instanceUuid the instance uuid of the plugin to lock/unlock
@@ -174,7 +170,7 @@ public final class PluginLockService {
      * Queries whether a specific installed plugin instance is locked.
      *
      * <p>Gun recognition uses the degraded channel (component + Java-API
-     * binding only, 设计规格 物品绑定系统 §4.1) since the method takes no
+     * binding only) since the method takes no
      * {@link RegistryAccess}.</p>
      *
      * @param gun          the gun item stack to inspect

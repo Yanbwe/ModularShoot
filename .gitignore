@@ -43,7 +43,11 @@ AGENTS.md
 .tmp/
 docs
 logs
+.qoder
 ### Worktrees ###
 .worktrees/
 .venv
 private-docs
+
+### Team runtime state (local only) ###
+.agent-teams/

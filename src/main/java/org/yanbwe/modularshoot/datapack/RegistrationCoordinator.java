@@ -12,12 +12,13 @@ import org.slf4j.LoggerFactory;
 
 /**
  * Centralised coordinator for resolving registration conflicts between the
- * Java API and the datapack JSON pipeline (设计文档 §注册冲突与覆盖).
+ * Java API and the datapack JSON pipeline.
  *
- * <p>The framework's eight dynamic registries ({@code guns}, {@code plugins},
+ * <p>The framework's ten dynamic registries ({@code guns}, {@code plugins},
  * {@code plugin_types}, {@code traits}, {@code states},
- * {@code attribute_meta}, {@code variants}, {@code shooters}) can be
- * populated from two sources:</p>
+ * {@code attribute_meta}, {@code variants}, {@code gun_items},
+ * {@code plugin_items}, {@code shooters}) can be populated from two
+ * sources:</p>
  * <ol>
  *   <li><b>Java API</b> &mdash; entries registered programmatically by the
  *       framework or by add-on mods during mod initialisation.</li>
@@ -26,10 +27,13 @@ import org.slf4j.LoggerFactory;
  *       or {@code /reload}.</li>
  * </ol>
  *
- * <p>When the same id appears in both sources, the <b>Java API wins</b>: the
- * datapack entry is ignored and a {@code WARN} is logged. Datapack entries
- * can never override a Java-API-registered id (设计文档 §注册冲突与覆盖,
- * line 2289).</p>
+ * <p>When the same id appears in both sources, the <b>Java API wins</b>.
+ * Datapack entries can never override a Java-API-registered id. Definition conflicts are diagnosed once by
+ * {@link org.yanbwe.modularshoot.registry.DefinitionResolver} into
+ * {@link ValidationReport#global()}; this coordinator only tracks the
+ * claims. A claim is made when a Java API definition is registered and is
+ * released when the final registration handle for that id is unregistered;
+ * a superseded handle never releases the claim of its replacement.</p>
  *
  * <h2>Conflict rules implemented</h2>
  * <ul>
@@ -49,15 +53,13 @@ import org.slf4j.LoggerFactory;
  * datapack loading happens during world load / {@code /reload} (server
  * thread). The id sets are stored in {@link ConcurrentHashMap}-backed
  * {@link ConcurrentHashMap#newKeySet() key sets} so that reads from the
- * datapack loader thread safely observe writes from the mod-init thread
- * (设计文档 §注册表并发策略).</p>
+ * datapack loader thread safely observe writes from the mod-init thread.</p>
  *
  * <p>This class is a pure coordinator: it only <em>tracks</em> which ids
  * the Java API has claimed and <em>answers</em> whether a datapack
  * registration is allowed. It does not perform the actual registry write
  * &mdash; that remains the caller's responsibility. All methods are static
- * and the class is not instantiable. Each method is under 50 lines
- * (设计文档 §函数&lt;50行).</p>
+ * and the class is not instantiable. Each method is under 50 lines.</p>
  *
  * @see LoadOrderManager
  * @see org.yanbwe.modularshoot.registry.ModularShootRegistries
@@ -84,11 +86,11 @@ public final class RegistrationCoordinator {
     /**
      * Marks an id as registered by the Java API.
      *
-     * <p>Must be called during the {@link LoadOrderManager.LoadPhase#JAVA_API}
-     * phase, before datapack loading begins. After this call,
-     * {@link #attemptDatapackOverride} will return {@code false} for the
-     * same registry + id, preventing datapack JSON from overriding the
-     * Java-API entry (设计文档 §注册冲突与覆盖).</p>
+     * <p>Called by
+     * {@link org.yanbwe.modularshoot.registry.DefinitionResolver#registerJavaApi}
+     * for every successful Java API definition registration. The claim lasts
+     * until the matching {@link #releaseJavaApiRegistered} call, which the
+     * resolver makes only when the final handle for the id is unregistered.</p>
      *
      * @param registryKey the registry the id is registered in
      * @param id          the entry id claimed by the Java API
@@ -100,6 +102,31 @@ public final class RegistrationCoordinator {
         Objects.requireNonNull(id, "id");
         JAVA_API_IDS.computeIfAbsent(registryKey.location(),
                 k -> ConcurrentHashMap.newKeySet()).add(id);
+    }
+
+    /**
+     * Releases a Java-API claim previously made by
+     * {@link #markJavaApiRegistered}.
+     *
+     * <p>Called by
+     * {@link org.yanbwe.modularshoot.registry.DefinitionResolver} when the
+     * final registration handle for the id is unregistered. After this call
+     * a datapack id with the same registry and id no longer conflicts with
+     * the coordinator's Java API claims. Releasing an unclaimed id is a
+     * no-op.</p>
+     *
+     * @param registryKey the registry the id was registered in
+     * @param id          the id whose claim is withdrawn
+     * @param <T>         the registry value type
+     */
+    public static <T> void releaseJavaApiRegistered(
+            ResourceKey<Registry<T>> registryKey, ResourceLocation id) {
+        Objects.requireNonNull(registryKey, "registryKey");
+        Objects.requireNonNull(id, "id");
+        JAVA_API_IDS.computeIfPresent(registryKey.location(), (key, ids) -> {
+            ids.remove(id);
+            return ids.isEmpty() ? null : ids;
+        });
     }
 
     /**
@@ -131,8 +158,12 @@ public final class RegistrationCoordinator {
      * <p>Returns {@code false} (denying the override) when the id is already
      * claimed by the Java API, and logs a {@code WARN} describing the
      * conflict. Returns {@code true} when no Java-API entry claims the id,
-     * allowing the datapack loader to proceed (设计文档 §注册冲突与覆盖,
-     * line 2289).</p>
+     * allowing the datapack loader to proceed.</p>
+     *
+     * <p>Reload diagnostics for definition registries are emitted once by
+     * {@link org.yanbwe.modularshoot.registry.DefinitionResolver} and recorded
+     * in {@link ValidationReport#global()}; this legacy warning path is only
+     * used for the binding tables, which have no resolver kind.</p>
      *
      * <p>Datapack-vs-datapack conflicts are <strong>not</strong> handled
      * here; NeoForge's {@code RegistryDataLoader} resolves those by
@@ -152,7 +183,7 @@ public final class RegistrationCoordinator {
         if (isJavaApiRegistered(registryKey, id)) {
             LOGGER.warn("Datapack registration of '{}' in registry '{}' was ignored: "
                     + "id already registered by Java API (Java API takes priority over "
-                    + "datapack, 设计文档 §注册冲突与覆盖).",
+                    + "datapack).",
                     id, registryKey.location());
             return false;
         }
@@ -184,8 +215,7 @@ public final class RegistrationCoordinator {
      * entries in the given registry.
      *
      * <p>This is a pure query: it does not log and does not modify state.
-     * Useful for batch validation before attempting individual overrides
-     * (设计文档 §容错优先 &mdash; collect all conflicts, then report).</p>
+     * Useful for batch validation before attempting individual overrides.</p>
      *
      * @param registryKey  the registry to check
      * @param datapackIds  the set of ids the datapack intends to register
@@ -217,7 +247,7 @@ public final class RegistrationCoordinator {
      * @param registryKey the registry whose Java-API claims to clear
      * @param <T>         the registry value type
      */
-    public static <T> void clearRegistry(ResourceKey<Registry<T>> registryKey) {
+    static <T> void clearRegistry(ResourceKey<Registry<T>> registryKey) {
         Objects.requireNonNull(registryKey, "registryKey");
         JAVA_API_IDS.remove(registryKey.location());
     }
@@ -229,7 +259,7 @@ public final class RegistrationCoordinator {
      * runtime conditions the Java-API ids are stable for the lifetime of
      * the process and should not be cleared.</p>
      */
-    public static void clearAll() {
+    static void clearAll() {
         JAVA_API_IDS.clear();
     }
 }

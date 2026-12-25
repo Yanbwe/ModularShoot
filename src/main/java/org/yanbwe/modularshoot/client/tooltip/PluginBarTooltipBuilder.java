@@ -3,9 +3,9 @@ package org.yanbwe.modularshoot.client.tooltip;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import net.minecraft.ChatFormatting;
-import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
@@ -13,7 +13,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import org.jetbrains.annotations.Nullable;
-import org.yanbwe.modularshoot.ModularShootAPI;
+import org.yanbwe.modularshoot.api.ModularShootAPI;
 import org.yanbwe.modularshoot.component.PluginInstance;
 import org.yanbwe.modularshoot.degradation.PluginDegradationHandler;
 import org.yanbwe.modularshoot.degradation.PluginTypeDegradationHandler;
@@ -24,82 +24,83 @@ import org.yanbwe.modularshoot.plugin.PluginTypeRegistry;
 import org.yanbwe.modularshoot.registry.gun.GunDefinition;
 
 /**
- * Builds the plugin-bar section of a gun's tooltip (设计文档 §tooltip 集成,
- * lines 1472-1511).
+ * Builds the plugin-bar section of a gun's tooltip.
  *
- * <p>Iterates the gun's slot configuration (category id → slot count),
- * rendering one header line per category — {@code [类型名]（已安装数/插槽数）},
- * the count suffix's parentheses and format coming from the lang key
- * {@code modularshoot.tooltip.slot_count} (en_us {@code (%s/%s)},
- * zh_cn {@code （%s/%s）}) — followed by the installed plugins grouped under
- * that category. Categories
- * are sorted by {@code priority} descending and are always shown, even when
- * empty (设计文档 line 1473, 1476).</p>
+ * <h2>Display layers</h2>
+ * <ul>
+ *   <li><b>Default</b> — a compact install status: the grey {@code 插件:}
+ *       header followed by each installed plugin's name line (with its lock
+ *       anchor and colour) and its grey brief line, or {@code 未安装} when
+ *       nothing is installed. Category headers, slot counts, full descriptions
+ *       and slot details stay collapsed until Shift.</li>
+ *   <li><b>Shift held</b> — the expanded layout: one
+ *       {@code [类型名]（已安装数/插槽数）} header per configured category
+ *       (sorted by {@code priority} descending, always shown even when
+ *       empty), followed by each installed plugin's name line, its brief and
+ *       its description paragraphs from the shared
+ *       {@link PluginDescriptionRenderer}. The description and brief lines are
+ *       the exact components the plugin item tooltip shows before
+ *       installation.</li>
+ * </ul>
  *
  * <p><b>Degradation handling:</b>
  * <ul>
- *   <li><b>A-03 — missing category definition:</b> installed plugins whose
+ *   <li><b>Missing category definition:</b> installed plugins whose
  *       {@code installedTypeId} points to a removed category definition are
  *       grouped into a trailing grey {@code [未知种类]} section via
- *       {@link PluginTypeDegradationHandler#groupPluginsByType} (设计文档
- *       line 2367). The section is always last and uses
+ *       {@link PluginTypeDegradationHandler#groupPluginsByType}. The section is
+ *       always last and uses
  *       {@link PluginTypeDegradationHandler#getDegradedTypeName()} as its
- *       header.</li>
- *   <li><b>A-04 — missing plugin definition:</b> an installed plugin whose
+ *       header. The compact status keeps those plugin names visible, so the
+ *       warning is never hidden by the default layer.</li>
+ *   <li><b>Missing plugin definition:</b> an installed plugin whose
  *       {@code pluginId} no longer resolves is rendered as a grey
- *       {@code [失效插件] <path>} line with no brief or description, via
- *       {@link PluginDegradationHandler#getDegradedPluginName} (设计文档
- *       line 2356).</li>
+ *       {@code [失效插件] <path>} name with no brief or description, via
+ *       {@link PluginDegradationHandler#getDegradedPluginName}.</li>
  * </ul>
- * </p>
- *
- * <p>Default view shows {@code 插件名 - brief}; Shift view expands to
- * {@code 插件名} followed by {@code |description} (or {@code |brief} when
- * no description is set) (设计文档 lines 1474, 1500-1502).</p>
  *
  * @see TooltipBuilder
- * @see PluginTypeDegradationHandler
- * @see PluginDegradationHandler
+ * @see PluginDescriptionRenderer
  */
 public final class PluginBarTooltipBuilder {
     private PluginBarTooltipBuilder() {
     }
 
     /**
-     * Builds the plugin-bar tooltip lines for a gun stack.
+     * Builds the plugin-bar lines for the modifier keys currently held.
      *
-     * <p>Algorithm:
-     * <ol>
-     *   <li>Resolve the gun definition; return empty when missing (the
-     *       {@link TooltipBuilder} already replaced the tooltip with the
-     *       degraded name in that case).</li>
-     *   <li>Read the gun's slot configuration; return empty when the gun
-     *       has no plugin slots.</li>
-     *   <li>Group installed plugins by category via
-     *       {@link PluginTypeDegradationHandler#groupPluginsByType} —
-     *       missing-category instances are placed in the trailing
-     *       {@link PluginTypeDegradationHandler#UNKNOWN_TYPE_ID} group
-     *       (A-03, 设计文档 line 2367).</li>
-     *   <li>Render every configured category header (sorted by priority),
-     *       followed by its plugins; then render the trailing
-     *       {@code [未知种类]} group when non-empty.</li>
-     * </ol>
-     * </p>
-     *
-     * @param gunStack       the gun item stack to read installed plugins from
-     * @param viewingPlayer  the player viewing the tooltip (unused for state,
-     *                       reserved for future per-player filtering); may be
-     *                       {@code null}
-     * @param registryAccess the runtime registry view for definition lookups
-     * @return an ordered list of plugin-bar components; empty when the gun
-     *         has no slot configuration or its definition is missing
+     * @param gunStack       the gun item stack
+     * @param viewingPlayer  the viewing player (reserved for per-player filtering); may be {@code null}
+     * @param registryAccess the runtime registry view
+     * @return the plugin-bar lines; empty when the gun has no slot
+     *         configuration or its definition is missing
      */
     public static List<Component> buildPluginBar(
             ItemStack gunStack,
             @Nullable Player viewingPlayer,
             RegistryAccess registryAccess) {
+        return buildPluginBar(gunStack, viewingPlayer, registryAccess, TooltipView.current());
+    }
+
+    /**
+     * Builds the plugin-bar lines for an explicit tooltip layer.
+     *
+     * @param gunStack       the gun item stack
+     * @param viewingPlayer  the viewing player (reserved for per-player filtering); may be {@code null}
+     * @param registryAccess the runtime registry view
+     * @param view           the modifier-key snapshot deciding the layer
+     * @return the plugin-bar lines; empty when the gun has no slot
+     *         configuration or its definition is missing
+     */
+    public static List<Component> buildPluginBar(
+            ItemStack gunStack,
+            @Nullable Player viewingPlayer,
+            RegistryAccess registryAccess,
+            TooltipView view) {
+        Objects.requireNonNull(view, "view");
         Optional<GunDefinition> gunDefOpt = ModularShootAPI.getGunId(gunStack)
-                .flatMap(gunId -> ModularShootAPI.getGunDefinition(registryAccess, gunId));
+                .flatMap(gunId -> ModularShootAPI.getGunDefinition(registryAccess, gunId))
+                .map(org.yanbwe.modularshoot.api.GunView::definition);
         if (gunDefOpt.isEmpty()) {
             // Gun definition missing: TooltipBuilder already replaced the
             // tooltip with the degraded name; no plugin bar is rendered.
@@ -108,49 +109,150 @@ public final class PluginBarTooltipBuilder {
 
         // Effective slot configuration: gun base slots ∪ every installed
         // plugin's adds_slots, so slot-adding plugins and their created slot
-        // types show up in the bar (设计规格 §adds_slots 槽位扩展 §7).
+        // types show up in the bar.
         Map<ResourceLocation, Integer> slots = EffectiveSlotService.effectiveSlots(gunStack, registryAccess);
         if (slots.isEmpty()) {
             return List.of();
         }
 
         List<PluginInstance> installed = ModularShootAPI.getInstalledPlugins(gunStack);
-        // A-03: group installed plugins by category; missing-category
-        // instances are placed in the trailing UNKNOWN_TYPE_ID group
-        // (设计文档 line 2367).
+        if (!view.shift()) {
+            return buildInstallStatus(installed, registryAccess);
+        }
+        return buildExpandedBar(installed, slots, registryAccess);
+    }
+
+    /**
+     * Reports whether the gun's plugin bar has an expanded layout to reveal:
+     * the gun has at least one effective slot. Used to decide the Shift hint.
+     *
+     * @param gunStack       the gun item stack
+     * @param registryAccess the runtime registry view
+     * @return {@code true} when the effective slot configuration is non-empty
+     */
+    static boolean hasExpandablePluginBar(ItemStack gunStack, RegistryAccess registryAccess) {
+        return !EffectiveSlotService.effectiveSlots(gunStack, registryAccess).isEmpty();
+    }
+
+    // ------------------------------------------------------------------
+    // Default layer: compact install status
+    // ------------------------------------------------------------------
+
+    /**
+     * Builds the compact install status: the grey header, then each installed
+     * plugin's name line and brief line, or {@code 未安装} when nothing is
+     * installed. Full descriptions, category headers and slot counts are not
+     * part of this layer.
+     *
+     * @param installed      the installed plugin instances in gun order
+     * @param registryAccess the runtime registry view
+     * @return the status lines
+     */
+    private static List<Component> buildInstallStatus(
+            List<PluginInstance> installed, RegistryAccess registryAccess) {
+        List<Component> lines = new ArrayList<>(1 + installed.size() * 2);
+        lines.add(Component.translatable("modularshoot.tooltip.plugin_header")
+                .withStyle(ChatFormatting.GRAY));
+        if (installed.isEmpty()) {
+            lines.add(Component.literal("  ").append(Component.translatable("modularshoot.tooltip.plugins_none")
+                    .withStyle(ChatFormatting.GRAY)));
+            return lines;
+        }
+        for (PluginInstance plugin : installed) {
+            lines.addAll(buildCompactPluginLines(plugin, registryAccess));
+        }
+        return lines;
+    }
+
+    /**
+     * Builds the lines shared by the default and the expanded layer for one
+     * installed plugin: the name line ({@code ⚓} when locked, coloured
+     * display name) and the grey brief line when the definition carries a
+     * brief. A degraded plugin yields only its grey {@code [失效插件] <path>}
+     * name line, never a brief.
+     *
+     * @param plugin         the installed plugin instance
+     * @param registryAccess the runtime registry view
+     * @return the name line and, when present, the brief line
+     */
+    private static List<Component> buildCompactPluginLines(
+            PluginInstance plugin, RegistryAccess registryAccess) {
+        List<Component> lines = new ArrayList<>(2);
+        Component anchor = plugin.locked()
+                ? Component.translatable("modularshoot.tooltip.locked_anchor") : Component.literal("");
+        if (PluginDegradationHandler.isPluginDefinitionMissing(plugin, registryAccess)) {
+            lines.add(Component.literal("  ").append(anchor)
+                    .append(PluginDegradationHandler.getDegradedPluginName(plugin)));
+            return lines;
+        }
+        Optional<PluginDefinition> defOpt = ModularShootAPI.getPluginDefinition(registryAccess, plugin.pluginId())
+                .map(org.yanbwe.modularshoot.api.PluginView::definition);
+        if (defOpt.isEmpty()) {
+            // Defensive: isPluginDefinitionMissing should have caught this.
+            lines.add(Component.literal("  " + plugin.pluginId().getPath())
+                    .withStyle(ChatFormatting.GRAY));
+            return lines;
+        }
+        PluginDefinition def = defOpt.get();
+        String name = def.name().filter(s -> !s.isEmpty()).orElse(plugin.pluginId().getPath());
+        MutableComponent nameComp = TooltipUtils.resolveText(name);
+        Optional<String> color = def.color();
+        if (color.isPresent()) {
+            nameComp = nameComp.withColor(TooltipUtils.parseHexColor(color.get()));
+        }
+        lines.add(Component.literal("  ").append(anchor).append(nameComp));
+        // The brief line is exactly the component the expanded layer and the
+        // plugin item tooltip emit before installation.
+        def.brief().filter(s -> !s.isEmpty()).ifPresent(brief ->
+                lines.add(TooltipUtils.resolveText(brief).withStyle(ChatFormatting.GRAY)));
+        return lines;
+    }
+
+    // ------------------------------------------------------------------
+    // Shift layer: expanded slots, briefs and descriptions
+    // ------------------------------------------------------------------
+
+    /**
+     * Builds the expanded bar: category headers with installed/slot counts
+     * followed by every installed plugin's name, brief and description
+     * paragraphs.
+     *
+     * @param installed      the installed plugin instances in gun order
+     * @param slots          the effective slot configuration
+     * @param registryAccess the runtime registry view
+     * @return the expanded lines
+     */
+    private static List<Component> buildExpandedBar(
+            List<PluginInstance> installed,
+            Map<ResourceLocation, Integer> slots,
+            RegistryAccess registryAccess) {
+        // Group installed plugins by category; missing-category
+        // instances are placed in the trailing UNKNOWN_TYPE_ID group.
         Map<ResourceLocation, List<PluginInstance>> grouped =
                 PluginTypeDegradationHandler.groupPluginsByType(installed, registryAccess);
 
-        boolean shift = Screen.hasShiftDown();
         List<Component> lines = new ArrayList<>();
         lines.add(Component.translatable("modularshoot.tooltip.plugin_header")
                 .withStyle(ChatFormatting.GRAY));
 
-        // Render every configured category, sorted by priority descending
-        // (设计文档 line 1473).
         List<SlotEntry> slotEntries = collectSlotEntries(slots, registryAccess);
         for (SlotEntry entry : slotEntries) {
-            // 口径统一（稳健性修复）：已装计数按 installedTypeId 全量统计，
-            // 与 EffectiveSlotService 超编判定同口径。类型定义缺失的插件已被
-            // groupPluginsByType 移入 [未知种类] 组，若按分组大小计数，头部会
-            // 显示 0/N 与超编规则打架（显示与规则打架）。
+            // 口径统一：已装计数按 installedTypeId 全量统计，与 EffectiveSlotService 超编判定同口径。
             int installedCount = (int) installed.stream()
                     .filter(p -> p.installedTypeId().equals(entry.typeId()))
                     .count();
             lines.add(buildTypeHeader(entry, installedCount));
             List<PluginInstance> plugins = grouped.getOrDefault(entry.typeId(), List.of());
             for (PluginInstance plugin : plugins) {
-                lines.addAll(buildPluginLines(plugin, registryAccess, shift));
+                lines.addAll(buildExpandedPluginLines(plugin, registryAccess));
             }
         }
 
-        // A-03: trailing [未知种类] group for plugins whose category
-        // definition is missing (设计文档 line 2367).
         List<PluginInstance> unknownPlugins = grouped.get(PluginTypeDegradationHandler.UNKNOWN_TYPE_ID);
         if (unknownPlugins != null && !unknownPlugins.isEmpty()) {
             lines.add(PluginTypeDegradationHandler.getDegradedTypeName());
             for (PluginInstance plugin : unknownPlugins) {
-                lines.addAll(buildPluginLines(plugin, registryAccess, shift));
+                lines.addAll(buildExpandedPluginLines(plugin, registryAccess));
             }
         }
         return lines;
@@ -162,15 +264,7 @@ public final class PluginBarTooltipBuilder {
 
     /**
      * Collects the gun's slot configuration entries, sorted by category
-     * priority descending then by category id ascending (设计文档 line 1473).
-     *
-     * <p>Categories whose definitions are missing are still included in the
-     * configured slot list — they are rendered with the id path as the
-     * header name — but their installed plugins have already been moved to
-     * the trailing {@code [未知种类]} group by
-     * {@link PluginTypeDegradationHandler#groupPluginsByType}, so the
-     * configured header always shows {@code （0/插槽数）} (parentheses and
-     * format from the lang key {@code modularshoot.tooltip.slot_count}).</p>
+     * priority descending then by category id ascending.
      *
      * @param slots          the gun's slot configuration (category id → count)
      * @param registryAccess the runtime registry view
@@ -190,16 +284,13 @@ public final class PluginBarTooltipBuilder {
     }
 
     /**
-     * Compares two slot entries for tooltip ordering.
-     *
-     * <p>Primary sort key: category {@code priority} descending. Secondary
-     * sort key: category id ascending. Missing definitions use priority
-     * {@code 0} (设计文档 line 1473).</p>
+     * Compares two slot entries for tooltip ordering: category priority
+     * descending, then category id ascending. Missing definitions use priority
+     * {@code 0}.
      *
      * @param a the first entry
      * @param b the second entry
-     * @return a negative integer if {@code a} should appear before
-     *         {@code b}
+     * @return a negative integer if {@code a} should appear before {@code b}
      */
     private static int compareSlots(SlotEntry a, SlotEntry b) {
         int pa = a.definition() != null ? a.definition().priority() : 0;
@@ -216,13 +307,9 @@ public final class PluginBarTooltipBuilder {
     // ------------------------------------------------------------------
 
     /**
-     * Builds the category header line {@code [类型名]（已安装数/插槽数）}.
-     *
-     * <p>The category name is coloured with its definition {@code color}
-     * when present; the count suffix is grey (设计文档 line 1473). The
-     * suffix's parentheses and format come from the lang key
-     * {@code modularshoot.tooltip.slot_count} (en_us {@code (%s/%s)},
-     * zh_cn {@code （%s/%s）}).</p>
+     * Builds the category header line {@code [类型名]（已安装数/插槽数）}; the
+     * category name is coloured with its definition {@code color} when present
+     * and the count suffix is grey.
      *
      * @param entry          the slot entry
      * @param installedCount the number of plugins installed in this category
@@ -246,71 +333,25 @@ public final class PluginBarTooltipBuilder {
     }
 
     /**
-     * Builds the tooltip line(s) for a single installed plugin.
-     *
-     * <p>A-04: when the plugin definition is missing the line degrades to a
-     * grey {@code [失效插件] <path>} with no brief or description (设计文档
-     * line 2356). Otherwise the default view shows
-     * {@code ⚓插件名 - brief} (⚓ when locked) and the Shift view expands to
-     * {@code ⚓插件名} followed by {@code |description} (or {@code |brief})
-     * (设计文档 lines 1474, 1500-1502). The lock anchor ⚓ comes from the
-     * lang key {@code modularshoot.tooltip.locked_anchor} and is appended
-     * only when the plugin is locked (空分支保持空字面量).</p>
+     * Builds the expanded lines for a single installed plugin: the name line
+     * ({@code ⚓} when locked), the grey brief line and the description
+     * paragraphs produced by {@link PluginDescriptionRenderer} in expanded
+     * mode. A degraded plugin yields only its grey
+     * {@code [失效插件] <path>} name line.
      *
      * @param plugin         the installed plugin instance
      * @param registryAccess the runtime registry view
-     * @param shift          whether Shift is held (expand description)
-     * @return a list of {@link Component} lines (1 or 2 lines)
+     * @return the rendered lines
      */
-    private static List<Component> buildPluginLines(
-            PluginInstance plugin, RegistryAccess registryAccess, boolean shift) {
-        List<Component> lines = new ArrayList<>();
-        // A-04: degraded plugin — grey [失效插件] <path>, no brief/description.
-        if (PluginDegradationHandler.isPluginDefinitionMissing(plugin, registryAccess)) {
-            Component anchor = plugin.locked()
-                    ? Component.translatable("modularshoot.tooltip.locked_anchor") : Component.literal("");
-            lines.add(Component.literal("  ")
-                    .append(anchor)
-                    .append(PluginDegradationHandler.getDegradedPluginName(plugin)));
-            return lines;
-        }
-
-        Optional<PluginDefinition> defOpt =
-                ModularShootAPI.getPluginDefinition(registryAccess, plugin.pluginId());
-        if (defOpt.isEmpty()) {
-            // Defensive: isPluginDefinitionMissing should have caught this.
-            lines.add(Component.literal("  " + plugin.pluginId().getPath())
-                    .withStyle(ChatFormatting.GRAY));
-            return lines;
-        }
-        PluginDefinition def = defOpt.get();
-        String name = def.name().filter(s -> !s.isEmpty()).orElse(plugin.pluginId().getPath());
-        MutableComponent nameComp = TooltipUtils.resolveText(name);
-        Optional<String> color = def.color();
-        if (color.isPresent()) {
-            nameComp = nameComp.withColor(TooltipUtils.parseHexColor(color.get()));
-        }
-
-        Component anchor = plugin.locked()
-                ? Component.translatable("modularshoot.tooltip.locked_anchor") : Component.literal("");
-        if (shift) {
-            // Shift: 插件名 on first line, |description (or |brief) on second.
-            lines.add(Component.literal("  ").append(anchor).append(nameComp));
-            Optional<String> detail = def.description().filter(s -> !s.isEmpty())
-                    .or(() -> def.brief().filter(s -> !s.isEmpty()));
-            detail.ifPresent(d ->
-                    lines.add(Component.empty()
-                            .append(Component.literal("   |").withStyle(ChatFormatting.GRAY))
-                            .append(TooltipUtils.resolveText(d).withStyle(ChatFormatting.GRAY))));
-        } else {
-            // Default: 插件名 - brief.
-            MutableComponent line = Component.literal("  ").append(anchor).append(nameComp);
-            Optional<String> brief = def.brief().filter(s -> !s.isEmpty());
-            if (brief.isPresent()) {
-                line = line.append(Component.literal(" - "))
-                        .append(TooltipUtils.resolveText(brief.get()).withStyle(ChatFormatting.GRAY));
-            }
-            lines.add(line);
+    private static List<Component> buildExpandedPluginLines(
+            PluginInstance plugin, RegistryAccess registryAccess) {
+        // Name and brief come from the same helper as the default layer, so
+        // both layers resolve them identically.
+        List<Component> lines = new ArrayList<>(buildCompactPluginLines(plugin, registryAccess));
+        if (!PluginDegradationHandler.isPluginDefinitionMissing(plugin, registryAccess)) {
+            ModularShootAPI.getPluginDefinition(registryAccess, plugin.pluginId())
+                    .map(org.yanbwe.modularshoot.api.PluginView::definition)
+                    .ifPresent(def -> lines.addAll(PluginDescriptionRenderer.render(def, true)));
         }
         return lines;
     }

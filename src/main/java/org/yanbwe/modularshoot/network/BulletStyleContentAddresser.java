@@ -6,7 +6,7 @@ import org.jetbrains.annotations.Nullable;
 
 /**
  * Server-side content addresser for the "flight-invariant" bullet style
- * payload (阶段 2 / 任务 2.3).
+ * payload.
  *
  * <p>Assigns a stable, positive wire id to each distinct
  * {@link BulletStyleFingerprint}, caching the full {@link BulletStyleData}
@@ -17,7 +17,7 @@ import org.jetbrains.annotations.Nullable;
  * over the wire at most once per client per fingerprint, while delta and
  * full-sync packets only carry the wire id afterwards.</p>
  *
- * <p><b>Bounded eviction (审查修复).</b> The cache is a bounded LRU: a
+ * <p><b>Bounded eviction.</b> The cache is a bounded LRU: a
  * least-recently-used style is evicted once the capacity is exceeded, so the
  * server-side maps cannot grow without bound over a long-lived server even
  * with fingerprints that vary per bullet (including per-shooter content). When

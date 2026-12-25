@@ -7,8 +7,7 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.Tag;
 
 /**
- * Pure diff/merge operations for the per-gun state payload (阶段 2 /
- * 任务 2.3 §GunSync 状态 diff).
+ * Pure diff/merge operations for the per-gun state payload.
  *
  * <p>Given the previously-synced state and the current state of a gun,
  * {@link #diff} produces a minimal {@link CompoundTag} patch containing only

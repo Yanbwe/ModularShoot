@@ -8,24 +8,23 @@ import org.yanbwe.modularshoot.component.GunData;
 import org.yanbwe.modularshoot.network.BulletSyncService;
 
 /**
- * Owner of the bullet <em>creation coordination</em> side effects (阶段 6 /
- * 任务 6.3): takes a firing request, composes + registers the bullet via
+ * Owner of the bullet <em>creation coordination</em> side effects: takes a firing request, composes + registers the bullet via
  * {@link BulletFactory}, and performs the short-life <em>network marking</em>
- * (D-03, {@link BulletSyncService#markBulletCreated}) on the authoritative
+ * ({@link BulletSyncService#markBulletCreated}) on the authoritative
  * server.
  *
  * <p>This keeps {@link BulletManager} purely about storage/retrieval (it does
  * no composition and no network marking) and {@link BulletFactory} purely about
  * record construction (it does no network marking). The only side-effecting
  * step — marking a bullet as created-this-tick so the tick-end sync includes it
- * even if it is removed by collision in the same Pre step (设计文档 §短寿命子弹保证)
+ * even if it is removed by collision in the same Pre step 
  * — lives here, on the creation path.</p>
  *
  * <p>Server-only guard: {@link BulletSyncService#markBulletCreated} is
  * server-side, so client-side creation skips the marking to avoid leaking into
  * the server's drained list.</p>
  *
- * <p><b>Responsibility convergence (任务 6.3 复审说明).</b> The creation
+ * <p><b>Responsibility convergence.</b> The creation
  * coordination side effects — id allocation, gun back-track, visual
  * composition, registration <em>and</em> the short-life network marking — all
  * converge in this coordinator (creating via {@link BulletFactory}).
@@ -72,7 +71,7 @@ public final class CreationCoordinator {
     }
 
     /**
-     * Injectable seam for the short-life network marking (D-03). The default
+     * Injectable seam for the short-life network marking. The default
      * implementation delegates to
      * {@link BulletSyncService#markBulletCreated}; tests supply a stub so the
      * marking side effect can be verified headlessly.
@@ -100,8 +99,10 @@ public final class CreationCoordinator {
      * @param snapshot  the frozen bullet snapshot
      * @param shooter   the shooter uuid, or {@code null} for ownerless sources
      * @param gunData   the firing gun's data, or {@code null} to back-track it
-     * @return the newly created and registered {@link BulletRecord}
+     * @return the newly created and registered {@link BulletRecord}, or
+     *         {@code null} when the active-bullet budget rejected it
      */
+    @Nullable
     public BulletRecord fireBullet(
             Level level,
             Vec3 position,
@@ -112,7 +113,12 @@ public final class CreationCoordinator {
         BulletManager manager = BulletManager.get(level);
         BulletRecord bullet = factory.createAndRegister(
                 manager, level, level.registryAccess(), position, direction, snapshot, shooter, gunData);
-        // Short-life bullet guarantee (D-03): ensure the tick-end sync includes
+        if (bullet == null) {
+            // Budget rejection: nothing was registered and nothing is marked as
+            // created-this-tick.
+            return null;
+        }
+        // Short-life bullet guarantee: ensure the tick-end sync includes
         // this bullet in the newBullets bucket even if it is removed by
         // collision before the Post tick event fires. Server-only guard: the
         // created-this-tick list is only drained from the server's

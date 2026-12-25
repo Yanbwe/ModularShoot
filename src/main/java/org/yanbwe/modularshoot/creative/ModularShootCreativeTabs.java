@@ -37,8 +37,7 @@ import org.yanbwe.modularshoot.registry.gun.GunRegistry;
  * ({@code modularshoot:guns}), the tab is <strong>empty on the main menu</strong>
  * where dynamic registries have not yet been synced. Once a world is loaded the
  * registry is populated and the tab refreshes with all gun variants. This empty
- * main-menu state is the expected behaviour, not a bug
- * (设计文档 §其他 / §主菜单预览阶段).</p>
+ * main-menu state is the expected behaviour, not a bug.</p>
  *
  * <p>The {@link RegistryAccess} used to enumerate gun ids is obtained from the
  * event's {@link CreativeModeTab.ItemDisplayParameters#holders() display
@@ -95,8 +94,8 @@ public final class ModularShootCreativeTabs {
     }
 
     /**
-     * Populates the {@code modularshoot} tab with one {@link ItemStack} per
-     * registered gun and plugin variant.
+     * Populates the {@code modularshoot} tab with exactly one {@link ItemStack}
+     * per registered gun and one per registered plugin.
      *
      * <p>Each gun stack is created via {@link GunRegistry#createGunStack} and
      * carries a preset {@code gun_data} component, so the picked item is a
@@ -108,6 +107,11 @@ public final class ModularShootCreativeTabs {
      * {@link RegistryAccess} at runtime. On the main menu the dynamic gun
      * registry is absent, so {@link GunRegistry#getAllGunIds} returns an empty
      * set and the tab stays empty until a world is loaded.</p>
+     *
+     * <p>No extra showcase stack is added: the mod icon item already appears
+     * once through its {@code modularshoot:mod_icon} plugin entry, so adding a
+     * bare {@code mod_icon} stack would duplicate it and break the one stack
+     * per plugin rule (17 example plugins → 17 stacks).</p>
      *
      * @param event the creative tab contents build event (fired on the mod bus)
      */
@@ -124,10 +128,6 @@ public final class ModularShootCreativeTabs {
         if (!(event.getParameters().holders() instanceof RegistryAccess registryAccess)) {
             return;
         }
-        // Showcase item: the mod icon itself (also the tab icon). It is
-        // "body-snatched" into a plugin via the plugin_items binding table,
-        // so picking it up demonstrates the body-snatching feature.
-        event.accept(new ItemStack(ModularShootItems.MOD_ICON_ITEM.get()));
         Set<ResourceLocation> gunIds = GunRegistry.getAllGunIds(registryAccess);
         for (ResourceLocation gunId : gunIds) {
             ItemStack gunStack = GunRegistry.createGunStack(gunId);

@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Test;
 import org.yanbwe.modularshoot.bullet.BulletRecord;
 import org.yanbwe.modularshoot.bullet.BulletSnapshot;
 import org.yanbwe.modularshoot.bullet.ComposedBulletStyle;
+import org.yanbwe.modularshoot.extension.RateLimitedLogger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -27,10 +28,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *       empty list returns {@code baseDamage} unchanged (mirrors the empty
  *       registry short-circuit).</li>
  *   <li><b>Exception isolation + chain continue:</b> a throwing handler is
- *       logged once per minute bucket and skipped; the next handler still runs
- *       on the last successfully computed value.</li>
- *   <li><b>Minute-bucket log throttle:</b> {@link DamageHandlerRegistry#shouldLog}
- *       emits at most once per whole-minute bucket per handler class.</li>
+ *       logged through {@link RateLimitedLogger} and skipped; the next handler
+ *       still runs on the last successfully computed value.</li>
+ *   <li><b>Window log throttle:</b> {@link RateLimitedLogger#record} emits at
+ *       most once per window per handler key and reports suppressed failures.</li>
+ *   <li><b>Errors are not swallowed:</b> an {@link Error} thrown by a handler
+ *       propagates out of the chain.</li>
  * </ul>
  */
 class DamageHandlerRegistryTest {
@@ -46,8 +49,8 @@ class DamageHandlerRegistryTest {
     @AfterEach
     void resetTimeBuckets() {
         // The static rate-limit map is shared; reset between cases so the
-        // minute-bucket assertions are deterministic.
-        DamageHandlerRegistry.resetRateLimitState();
+        // window assertions are deterministic.
+        RateLimitedLogger.resetForTests();
     }
 
     // ------------------------------------------------------------------
@@ -109,42 +112,51 @@ class DamageHandlerRegistryTest {
                 "a throwing handler's exception is swallowed and the last value is returned");
     }
 
+    @Test
+    void errorThrownByHandlerIsNotSwallowed() {
+        DamageHandler fatal = (b, t, d) -> {
+            throw new AssertionError("fatal must propagate");
+        };
+
+        org.junit.jupiter.api.Assertions.assertThrows(AssertionError.class, () ->
+                DamageHandlerRegistry.runChain(List.of(fatal), bullet(), null, 3.0));
+    }
+
     // ------------------------------------------------------------------
-    // Minute-bucket log throttle (whole-minute bucket semantics)
+    // Window log throttle (RateLimitedLogger semantics)
     // ------------------------------------------------------------------
 
     @Test
-    void sameMinuteBucketSuppressesSecondLogForSameHandler() {
-        String key = "examplemod.ThrowingHandler";
+    void sameWindowSuppressesSecondLogForSameKey() {
+        String key = "damage_handler:examplemod.ThrowingHandler";
 
-        assertTrue(DamageHandlerRegistry.shouldLog(key, 100L),
-                "first occurrence in a bucket logs");
-        assertFalse(DamageHandlerRegistry.shouldLog(key, 100L),
-                "second occurrence in the same bucket is suppressed");
+        RateLimitedLogger.Decision first = RateLimitedLogger.record(key, 100L);
+        assertTrue(first.log(), "first occurrence in a window logs");
+        assertEquals(0, first.suppressed());
+
+        RateLimitedLogger.Decision second = RateLimitedLogger.record(key, 100L);
+        assertFalse(second.log(), "second occurrence in the same window is suppressed");
     }
 
     @Test
-    void newMinuteBucketAllowsAnotherLog() {
-        String key = "examplemod.OtherHandler";
+    void nextWindowLogsAgainAndReportsSuppressedCount() {
+        String key = "damage_handler:examplemod.OtherHandler";
 
-        assertTrue(DamageHandlerRegistry.shouldLog(key, 100L),
-                "first bucket logs");
-        assertFalse(DamageHandlerRegistry.shouldLog(key, 100L),
-                "same bucket suppressed");
-        // A later minute bucket (whole-minute bucket semantics) logs again.
-        assertTrue(DamageHandlerRegistry.shouldLog(key, 101L),
-                "a new minute bucket permits another log");
+        assertTrue(RateLimitedLogger.record(key, 100L).log(), "first window logs");
+        assertFalse(RateLimitedLogger.record(key, 100L).log(), "same window suppressed");
+        assertFalse(RateLimitedLogger.record(key, 100L).log(), "same window suppressed again");
+        RateLimitedLogger.Decision next = RateLimitedLogger.record(key, RateLimitedLogger.WINDOW_MILLIS + 100L);
+        assertTrue(next.log(), "a new window permits another log");
+        assertEquals(2, next.suppressed(), "the two hidden failures are reported");
     }
 
     @Test
-    void differentHandlersHaveIndependentBuckets() {
-        // Independent per-class buckets: two distinct handlers never suppress
-        // each other even within the same minute bucket.
-        assertTrue(DamageHandlerRegistry.shouldLog("mod.h1", 200L));
-        assertTrue(DamageHandlerRegistry.shouldLog("mod.h2", 200L));
-        assertFalse(DamageHandlerRegistry.shouldLog("mod.h1", 200L),
-                "h1's second hit in the same bucket is suppressed");
-        assertFalse(DamageHandlerRegistry.shouldLog("mod.h2", 200L),
-                "h2's second hit in the same bucket is suppressed");
+    void differentHandlersHaveIndependentWindows() {
+        assertTrue(RateLimitedLogger.record("damage_handler:mod.h1", 200L).log());
+        assertTrue(RateLimitedLogger.record("damage_handler:mod.h2", 200L).log());
+        assertFalse(RateLimitedLogger.record("damage_handler:mod.h1", 200L).log(),
+                "h1's second hit in the same window is suppressed");
+        assertFalse(RateLimitedLogger.record("damage_handler:mod.h2", 200L).log(),
+                "h2's second hit in the same window is suppressed");
     }
 }

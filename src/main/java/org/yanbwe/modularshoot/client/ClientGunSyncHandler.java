@@ -7,7 +7,7 @@ import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.world.item.ItemStack;
 import org.jetbrains.annotations.Nullable;
-import org.yanbwe.modularshoot.ModularShootAPI;
+import org.yanbwe.modularshoot.api.ModularShootAPI;
 import org.yanbwe.modularshoot.component.GunData;
 import org.yanbwe.modularshoot.component.ModularShootDataComponents;
 import org.yanbwe.modularshoot.component.PluginInstance;
@@ -15,15 +15,13 @@ import org.yanbwe.modularshoot.network.GunStateDiff;
 import org.yanbwe.modularshoot.network.GunSyncS2CPacket;
 
 /**
- * Client-side handler for {@link GunSyncS2CPacket} (设计文档 §GunSyncS2CPacket
- * 客户端用途, lines 2054-2057).
+ * Client-side handler for {@link GunSyncS2CPacket}.
  *
  * <p>When the server pushes an authoritative gun-data snapshot, this handler
  * rebuilds the local player's main-hand {@link GunData} from the packet's
  * plugin list, {@code modifierVersion} and per-gun {@code state} map, then
  * writes it back onto the client's item stack. This keeps the client's gun
- * model, plugin visual overlays, and HUD state text aligned with the server
- * (设计文档 §持久化与同步, line 1835).</p>
+ * model, plugin visual overlays, and HUD state text aligned with the server.</p>
  *
  * <p><b>Preserved fields:</b> the packet does not carry {@code gunId} or
  * {@code gunInstanceUuid} &mdash; they are immutable for a given stack and
@@ -87,7 +85,7 @@ public final class ClientGunSyncHandler {
      * (network ordering / stale sync) and must be dropped wholesale,
      * otherwise the new gun's component data, the overlay compositor and the
      * {@link ClientGunDataStore} would all be contaminated with another
-     * gun's plugins and outlines (描边污染修复).</p>
+     * gun's plugins and outlines.</p>
      *
      * @param packet the incoming {@link GunSyncS2CPacket}
      * @return {@code true} when the packet matches the current main-hand gun
@@ -113,7 +111,7 @@ public final class ClientGunSyncHandler {
      * Reconstructs a {@link GunData} from the packet, preserving the immutable
      * {@code gunId} and {@code gunInstanceUuid} from the existing client data.
      *
-     * <p>Two modes are supported (阶段 2 / 任务 2.3):</p>
+     * <p>Two modes are supported:</p>
      * <ul>
      *   <li>Full structural sync ({@code statePatch == false}) &mdash; the
      *       mutable plugin list, modifier version and full state map are
@@ -130,7 +128,7 @@ public final class ClientGunSyncHandler {
      */
     static GunData rebuildGunData(GunData existing, GunSyncS2CPacket packet) {
         if (packet.statePatch()) {
-            // Baseline guard (审查修复): a state patch is a diff against the
+            // Baseline guard: a state patch is a diff against the
             // previously-synced full structural state. If no full sync has been
             // received yet, the local GunData state may not be an authoritative
             // baseline, so merging the partial diff onto it would produce an

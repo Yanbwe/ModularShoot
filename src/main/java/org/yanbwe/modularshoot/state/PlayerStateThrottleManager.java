@@ -7,8 +7,7 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Server-side per-player state sync throttle manager (设计文档 §同步节流策略 —
- * per-player 域, mirroring {@link GunSyncThrottleManager}).
+ * Server-side per-player state sync throttle manager.
  *
  * <p>Per-player state may change at high frequency (e.g. heat accumulation or
  * ammo counters written every tick). The framework's {@code PLAYER_STATE}

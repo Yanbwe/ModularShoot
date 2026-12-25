@@ -9,7 +9,7 @@ import org.yanbwe.modularshoot.registry.gun.GunRegistry;
 import org.yanbwe.modularshoot.registry.gun.GunSounds;
 
 /**
- * 子弹命中音效解析器（设计文档 §音效系统 — 数据驱动命中音效）。
+ * 子弹命中音效解析器。
  *
  * <p>命中音效由枪械定义的 {@code sounds} 槽位数据驱动：实体命中读
  * {@code hit_entity}、方块命中读 {@code hit_block}、穿透命中读

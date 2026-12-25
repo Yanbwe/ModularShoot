@@ -24,7 +24,7 @@ import org.yanbwe.modularshoot.plugin.OverlayFit;
  * 2D layer compositor that stacks plugin overlay textures onto a gun's base
  * texture using {@link NativeImage} alpha blending.
  *
- * <p>The design doc (§插件纹理叠加) specifies that overlay compositing is
+ * <p>Overlay compositing is
  * pure 2D layer blending: each plugin texture is alpha-composited on top of
  * the gun's current render texture (base {@code texture} or
  * {@code shoot_texture}), with transparent regions of an overlay letting the
@@ -436,7 +436,11 @@ public final class CompositeTextureBuilder {
         float cg;
         float cb;
         switch (blend) {
-            case MULTIPLY -> { cr = sr * dr; cg = sg * dg; cb = sb * db; }
+            case MULTIPLY -> {
+                cr = sr * dr;
+                cg = sg * dg;
+                cb = sb * db;
+            }
             case SCREEN -> {
                 cr = 1.0F - (1.0F - sr) * (1.0F - dr);
                 cg = 1.0F - (1.0F - sg) * (1.0F - dg);
@@ -447,7 +451,11 @@ public final class CompositeTextureBuilder {
                 cg = Math.min(1.0F, sg + dg);
                 cb = Math.min(1.0F, sb + db);
             }
-            default -> { cr = sr; cg = sg; cb = sb; } // NORMAL
+            default -> {
+                cr = sr;
+                cg = sg;
+                cb = sb;
+            } // NORMAL
         }
         float oneMinusSrcA = 1.0F - srcA;
         // Always > 0: srcA > 0 is guaranteed by the fast paths above.
@@ -500,7 +508,7 @@ public final class CompositeTextureBuilder {
      * is {@code <= w}. The transform runs in O(W·H) with a two-pass
      * 8-connected (king-move) scan — a forward pass then a backward pass —
      * replacing the previous O(W·H·width²) per-pixel neighbourhood scan used
-     * by every outline stroke (审查优化: 描边算法优化).</p>
+     * by every outline stroke (描边算法优化).</p>
      *
      * <p>Package-private for unit testing; the pixel math is pure.</p>
      *
@@ -585,8 +593,8 @@ public final class CompositeTextureBuilder {
         int h = img.getHeight();
         // The Chebyshev distance between any two pixels of a w×h canvas is at
         // most max(w,h)-1, so a larger width is clamped with no semantic change
-        // (审查优化: 算法替换为距离变换后，宽度不再参与邻域扫描成本，但仍保持
-        // 语义等价——距离不可能超过 max(w,h)-1)。
+        // 算法替换为距离变换后，宽度不再参与邻域扫描成本，但仍保持
+        // 语义等价——距离不可能超过 max(w,h)-1。
         int width = Math.min(spec.width(), Math.max(w, h) - 1);
         if (width <= 0) {
             LOGGER.warn("Outline width {} is not positive; outline skipped for layer", spec.width());
@@ -665,7 +673,7 @@ public final class CompositeTextureBuilder {
         // to the stroke of width `width` iff its distance to the nearest
         // opaque pixel is <= width. The transform is computed once from the
         // original snapshot and reused by every outline spec — no redundant
-        // re-scanning of the same alpha snapshot (审查优化: 描边算法优化).
+        // re-scanning of the same alpha snapshot (描边算法优化).
         int[] dist = chebyshevDistanceTransform(alphaSnapshot, w, h);
         // Stable sort by width descending: List.sort is stable, so ties keep
         // the caller's install order and later installs paint over earlier
@@ -744,8 +752,8 @@ public final class CompositeTextureBuilder {
         // The mask is the UNION of every spec's stroke, which is exactly the
         // set of transparent pixels whose Chebyshev distance to the silhouette
         // is <= the widest stroke — so one distance transform plus one pass
-        // over the maximum effective width suffices (审查优化: 描边算法优化;
-        // 无需对每个 spec 重复扫描同一 alpha 快照).
+        // over the maximum effective width suffices;
+        // 无需对每个 spec 重复扫描同一 alpha 快照。
         int[] dist = chebyshevDistanceTransform(alphaSnapshot, w, h);
         List<OutlineSpec> sorted = new ArrayList<>(outlines);
         sorted.sort(Comparator.comparingInt(OutlineSpec::width).reversed());

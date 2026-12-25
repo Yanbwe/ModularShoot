@@ -47,7 +47,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * {@code BuiltInRegistries.ENTITY_TYPE}, whose static initializer requires a
  * bootstrapped game, this class bootstraps the vanilla registries once per
  * JVM (probe-verified recipe of
- * {@link org.yanbwe.modularshoot.ModularShootAPIItemBindingTest}). The test
+ * {@link org.yanbwe.modularshoot.api.ModularShootAPIItemBindingTest}). The test
  * only parses JSON and never registers anything, so no
  * {@code GameData.unfreezeData()} is needed.</p>
  *
@@ -196,16 +196,4 @@ class DatapackJsonCodecTest {
                 "pellet_count declares no unit -> tooltip shows the bare value");
     }
 
-    // --- shooters ---
-
-    @Test
-    void exampleBoneShooterParses() {
-        ShooterDefinition shooter =
-                parse("shooters/example_bone_shooter.json", ShooterDefinition.CODEC);
-        assertEquals(6.0,
-                shooter.stats().get(ResourceLocation.parse("modularshoot:hit_damage")), 1e-9,
-                "example bone shooter declares hit_damage 6.0 in its stats template");
-        assertTrue(shooter.bulletStyle().isPresent(),
-                "example bone shooter carries an independent-firing bullet_style");
-    }
 }

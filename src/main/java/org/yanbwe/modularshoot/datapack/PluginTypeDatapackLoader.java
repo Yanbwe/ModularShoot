@@ -22,14 +22,13 @@ import org.yanbwe.modularshoot.registry.ModularShootRegistries;
  * <p>When {@code tags} is empty, the entry is <strong>still considered
  * registered</strong> — it is not removed from the {@code plugin_types}
  * registry. Instead, the validation returns a {@link TypeValidation}
- * carrying a warning marker and emits a {@code WARN} log line
- * (设计文档 line 2200). The category simply cannot match any plugin until
+ * carrying a warning marker and emits a {@code WARN} log line.
+ * The category simply cannot match any plugin until
  * tags are added. This mirrors the {@link AttributeMetaDatapackLoader}
  * degradation pattern.</p>
  *
  * <p>All query methods take a {@link RegistryAccess} so the caller supplies
- * the correct runtime view (the registry is empty on the main menu — 设计文档
- * §加载顺序). The class is not instantiable.</p>
+ * the correct runtime view (the registry is empty on the main menu). The class is not instantiable.</p>
  *
  * @see PluginTypeDefinition
  * @see PluginTypeJsonCodec
@@ -48,8 +47,7 @@ public final class PluginTypeDatapackLoader {
      * already been parsed and registered. The entry is never rejected —
      * when {@code tags} is empty, a {@link TypeValidation} with a warning
      * marker is returned and a {@code WARN} is logged so operators can
-     * identify categories that cannot match any plugin
-     * (设计文档 line 2200).</p>
+     * identify categories that cannot match any plugin.</p>
      *
      * @param typeId     the plugin type id (registry key path from
      *                   {@code plugin_types/<type_id>.json}); used in the
@@ -61,9 +59,9 @@ public final class PluginTypeDatapackLoader {
     public static TypeValidation validateEntry(
             ResourceLocation typeId, PluginTypeDefinition definition) {
         if (PluginTypeJsonCodec.hasEmptyTags(definition)) {
-            final String warning = buildEmptyTagsWarning(typeId);
-            DatapackErrorHandler.logReferenceWarning(typeId, warning);
-            return TypeValidation.emptyTags(definition, warning);
+        final String warning = buildEmptyTagsWarning(typeId);
+        DatapackErrorHandler.logReferenceWarning(typeId, "/tags", warning);
+        return TypeValidation.emptyTags(definition, warning);
         }
         return TypeValidation.ok(definition);
     }
@@ -130,7 +128,7 @@ public final class PluginTypeDatapackLoader {
      */
     private static String buildEmptyTagsWarning(ResourceLocation typeId) {
         return "Plugin type '" + typeId + "' has an empty 'tags' list; "
-                + "it cannot match any plugin (设计文档 line 2200).";
+                + "it cannot match any plugin.";
     }
 
     /**

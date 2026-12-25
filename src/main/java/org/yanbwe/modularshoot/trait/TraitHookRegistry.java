@@ -18,10 +18,14 @@ import net.minecraft.resources.ResourceLocation;
  * <p>Stores callbacks keyed by trait id ({@link ResourceLocation}) and hook
  * type ({@link TraitHookType}). A single trait id may register multiple
  * callbacks for the same hook type; they are stored in registration order
- * and invoked in that order by the bullet engine. Later callbacks observe
- * modifications made by earlier callbacks to the shared
- * {@link org.yanbwe.modularshoot.bullet.BulletSnapshot} (设计文档
- * §特性钩子注册 API).</p>
+ * and invoked in that order by the bullet engine. Callbacks receive a
+ * read-only {@link org.yanbwe.modularshoot.api.BulletHandle} and a read-only
+ * {@link org.yanbwe.modularshoot.api.BulletSnapshot}. Neither argument exposes
+ * mutators for flight state, stats, traits or damage type. Numeric hit damage
+ * belongs to the {@link org.yanbwe.modularshoot.damage.DamageHandler} chain
+ * registered through {@code ModularShootAPI.registerDamageHandler}; firing-time
+ * per-pellet writes belong to {@code ShootEffect} and its public
+ * {@link org.yanbwe.modularshoot.api.MutableBulletSnapshot} view.</p>
  *
  * <h2>Registration</h2>
  * <p>Call {@link #register} during mod initialisation (e.g.
@@ -49,9 +53,11 @@ import net.minecraft.resources.ResourceLocation;
  * <p>Use {@link #getHooks(ResourceLocation, TraitHookType)} for generic
  * iteration over callbacks as {@link TraitCallbacks.TraitCallback}, or
  * {@link #getHooks(ResourceLocation, TraitHookType, Class)} for a
- * type-safe list of a specific callback interface. Both return an
- * unmodifiable view; the returned list is empty when no callbacks are
- * registered for the given trait id and hook type.</p>
+ * type-safe list of a specific callback interface. Both return an immutable
+ * snapshot built with {@link List#copyOf}; registration or handle removal
+ * rebuilds the cache, so a list already returned never changes and a later
+ * lookup observes the new snapshot. The returned list is empty when no
+ * callbacks are registered for the given trait id and hook type.</p>
  *
  * <h2>Thread safety</h2>
  * <p>The outer map is a {@link ConcurrentHashMap} so that callback lists
@@ -60,9 +66,10 @@ import net.minecraft.resources.ResourceLocation;
  * single-threaded during mod init; concurrent registration for the same
  * trait id is not supported.</p>
  *
- * <p>This class is not instantiable. It is intended as a static accessor
- * that {@code ModularShootAPI} will delegate to in a later integration
- * step.</p>
+ * <p>This class is not instantiable. The public
+ * {@code ModularShootAPI.registerTraitHook} entry point delegates to this
+ * registry through the API runtime; the typed {@code getHooks} queries are
+ * used by the bullet engine to dispatch the immutable snapshots.</p>
  *
  * @see TraitHookType
  * @see TraitCallbacks
@@ -79,7 +86,7 @@ public final class TraitHookRegistry {
      * <p>The bullet engine calls {@link #getRegisteredTraitIds()} once per
      * hook fire per bullet, which at high bullet counts (e.g. 1000 bullets
      * per tick) would otherwise allocate a fresh {@code Set.copyOf} on every
-     * call (W10). This cache is refreshed only when a new trait id is
+     * call. This cache is refreshed only when a new trait id is
      * registered (during mod init, single-threaded) and read on the server
      * tick threads at runtime.</p>
      *
@@ -92,7 +99,7 @@ public final class TraitHookRegistry {
 
     /**
      * Cached unmodifiable map from hook type to the set of trait ids that
-     * have registered at least one callback for that hook type (S4).
+     * have registered at least one callback for that hook type.
      *
      * <p>The bullet engine fires hooks per hook type (e.g. {@code ON_TICK},
      * {@code ON_HIT}). Without this index, every {@code fire*} call in
@@ -113,13 +120,13 @@ public final class TraitHookRegistry {
     private static volatile Map<TraitHookType, Set<ResourceLocation>> cachedTraitIdsByHookType = Map.of();
 
     /**
-     * Cached unmodifiable views of each hook list, published as a volatile
-     * snapshot. The underlying lists are {@link ArrayList}s that only grow
-     * during registration (mod init, single-threaded); each view delegates
-     * live to its list, so the snapshot only fixes the <em>wrapper</em>
-     * identity, not the contents. Rebuilt on every {@link #addHook} so the
-     * server tick threads never allocate a wrapper per (trait, hook) lookup
-     * (S4 pattern).
+     * Cached immutable callback-list snapshots, published as a volatile map.
+     * Every registration or removal rebuilds this cache with a fresh
+     * {@link List#copyOf} per (trait, hook) entry and publishes a new
+     * {@link Map#copyOf} map. A returned list is therefore unmodifiable and
+     * never changes, even after later registrations; the same list instance
+     * is reused for lookups until the next rebuild, so the server tick
+     * threads do not allocate wrappers per lookup.
      */
     private static volatile Map<ResourceLocation, Map<TraitHookType, List<TraitCallbacks.TraitCallback>>> cachedHookViews =
             Map.of();
@@ -154,8 +161,9 @@ public final class TraitHookRegistry {
      * runtime; a mismatch throws {@link IllegalArgumentException}.</p>
      *
      * <p>Multiple callbacks for the same trait id and hook type are stored
-     * in registration order. The hook fires them in that order; later
-     * callbacks observe earlier modifications to the shared snapshot.</p>
+     * in registration order. The hook fires them in that order. Registration
+     * publishes new immutable callback-list snapshots; lists previously
+     * returned to callers are not modified.</p>
      *
      * @param traitId  the trait definition id; must not be {@code null}
      * @param type     the hook type to attach the callback to; must not be
@@ -167,33 +175,54 @@ public final class TraitHookRegistry {
      * @throws IllegalArgumentException if {@code callback} does not implement
      *         the interface expected for {@code type}
      */
-    public static <T extends TraitCallbacks.TraitCallback> void register(
+    public static <T extends TraitCallbacks.TraitCallback> org.yanbwe.modularshoot.registry.RegistrationHandle register(
             ResourceLocation traitId, TraitHookType type, T callback) {
         Objects.requireNonNull(traitId, "traitId");
         Objects.requireNonNull(type, "type");
         Objects.requireNonNull(callback, "callback");
         validateCallbackType(type, callback);
         addHook(traitId, type, callback);
+        return org.yanbwe.modularshoot.registry.RegistrationHandle.of("trait_hooks", traitId, () -> removeHook(traitId, type, callback));
+    }
+
+    private static void removeHook(ResourceLocation traitId, TraitHookType type, TraitCallbacks.TraitCallback callback) {
+        EnumMap<TraitHookType, List<TraitCallbacks.TraitCallback>> traitHooks = HOOKS.get(traitId);
+        if (traitHooks == null) {
+            return;
+        }
+        List<TraitCallbacks.TraitCallback> list = traitHooks.get(type);
+        if (list != null) {
+            list.remove(callback);
+            if (list.isEmpty()) {
+                traitHooks.remove(type);
+            }
+        }
+        if (traitHooks.isEmpty()) {
+            HOOKS.remove(traitId);
+        }
+        cachedTraitIds = Set.copyOf(HOOKS.keySet());
+        rebuildHookTypeIndex();
+        rebuildHookViews();
     }
 
     /**
      * Returns all callbacks registered for the given trait id and hook type.
      *
-     * <p>Returns a cached unmodifiable <em>view</em> of the internal callback
-     * list, published as a volatile snapshot that is rebuilt only during
-     * registration (mod init, single-threaded). The same wrapper instance is
-     * returned on every call until the next {@link #register} call, so the
-     * hot path (bullet engine, per bullet per hook fire) performs zero wrapper
-     * allocations on lookup. The view delegates live to its underlying list,
-     * so the contents are always current. It is empty when no callbacks are
-     * registered for the given combination. Callers that need a specific
-     * callback interface should use
+     * <p>Returns an unmodifiable {@link List#copyOf} snapshot of the callbacks
+     * in registration order. Every {@link #register} or handle removal
+     * rebuilds the cached immutable lists; the same list instance is returned
+     * on every call until the next rebuild, so the hot path performs no
+     * wrapper allocation on lookup. A returned list never changes afterwards:
+     * later registrations are visible only through a new lookup, not through
+     * an earlier list. It is empty when no callbacks are registered for the
+     * given combination. Callers that need a specific callback interface
+     * should use
      * {@link #getHooks(ResourceLocation, TraitHookType, Class)} instead.</p>
      *
      * @param traitId the trait definition id; must not be {@code null}
      * @param type    the hook type to query; must not be {@code null}
-     * @return an unmodifiable cached view of the callbacks; empty when none
-     *         registered
+     * @return an unmodifiable immutable snapshot of the callbacks; empty when
+     *         none registered
      */
     public static List<TraitCallbacks.TraitCallback> getHooks(
             ResourceLocation traitId, TraitHookType type) {
@@ -246,10 +275,10 @@ public final class TraitHookRegistry {
      * registry's trait-id key set, refreshed only when a new trait id is
      * registered via {@link #register}. The same immutable instance is
      * returned on every call until the next registration, so callers may
-     * iterate it without allocating (W10). The bullet engine iterates this
+     * iterate it without allocating. The bullet engine iterates this
      * set to dispatch runtime hooks so that only traits with actual
      * callbacks are queried, avoiding lookups for every registered trait
-     * definition (设计文档 §特性运行时钩子).</p>
+     * definition.</p>
      *
      * <p>The returned set must not be modified by callers; it is shared
      * across all invocations.</p>
@@ -263,14 +292,13 @@ public final class TraitHookRegistry {
 
     /**
      * Returns the set of trait ids that have registered at least one
-     * callback for the given hook type (S4).
+     * callback for the given hook type.
      *
      * <p>This is a cached, hook-type-specific view of the registry, refreshed
      * only when a new (trait id, hook type) pair is registered via
      * {@link #register}. The bullet engine uses it to iterate only the trait
      * ids that have callbacks for the hook type being fired, avoiding wasted
-     * map lookups for traits that registered only for other hook types
-     * (设计文档 §特性运行时钩子).</p>
+     * map lookups for traits that registered only for other hook types.</p>
      *
      * <p>The returned set is an unmodifiable cached snapshot; the same
      * immutable instance is returned on every call until the next
@@ -299,7 +327,7 @@ public final class TraitHookRegistry {
      * between cases to avoid cross-test interference (same pattern as
      * {@code ShootEffectRegistry.clear()}).</p>
      */
-    public static void clear() {
+    static void clear() {
         HOOKS.clear();
         cachedTraitIds = Set.of();
         cachedTraitIdsByHookType = Map.of();
@@ -358,9 +386,9 @@ public final class TraitHookRegistry {
         // thread-safety contract), so the contains/computeIfAbsent pair is
         // free of races. When a new trait id appears, the cached key-set
         // snapshot is rebuilt so getRegisteredTraitIds() returns an
-        // up-to-date view without per-call allocation (W10). When a new
+        // up-to-date view without per-call allocation. When a new
         // (trait id, hook type) pair appears, the hook-type index is rebuilt
-        // so getTraitIdsForHookType() returns an up-to-date view (S4).
+        // so getTraitIdsForHookType() returns an up-to-date view.
         boolean newTrait = !HOOKS.containsKey(traitId);
         EnumMap<TraitHookType, List<TraitCallbacks.TraitCallback>> traitHooks =
                 HOOKS.computeIfAbsent(traitId, k -> new EnumMap<>(TraitHookType.class));
@@ -383,7 +411,7 @@ public final class TraitHookRegistry {
      * <p>Called only when a new (trait id, hook type) pair is registered
      * (during mod init, single-threaded). Produces an immutable map of
      * immutable sets so that the {@code volatile} field publishes a safely
-     * reusable snapshot to the server tick threads (S4).</p>
+     * reusable snapshot to the server tick threads.</p>
      */
     private static void rebuildHookTypeIndex() {
         Map<TraitHookType, Set<ResourceLocation>> index = new EnumMap<>(TraitHookType.class);
@@ -397,15 +425,16 @@ public final class TraitHookRegistry {
 
     /**
      * Rebuilds the cached unmodifiable hook-list views from the current state
-     * of {@link #HOOKS}. Called on every registration (cold path); produces a
-     * safely published immutable snapshot of wrappers for the tick threads.
+     * of {@link #HOOKS}. Called on every registration or removal (cold path);
+     * copies each callback list with {@link List#copyOf} and publishes a new
+     * immutable map to the tick threads.
      */
     private static void rebuildHookViews() {
         Map<ResourceLocation, Map<TraitHookType, List<TraitCallbacks.TraitCallback>>> views = new HashMap<>();
         HOOKS.forEach((traitId, traitHooks) -> {
             EnumMap<TraitHookType, List<TraitCallbacks.TraitCallback>> typeViews =
                     new EnumMap<>(TraitHookType.class);
-            traitHooks.forEach((type, list) -> typeViews.put(type, Collections.unmodifiableList(list)));
+            traitHooks.forEach((type, list) -> typeViews.put(type, List.copyOf(list)));
             views.put(traitId, typeViews);
         });
         cachedHookViews = Map.copyOf(views);

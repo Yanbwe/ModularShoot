@@ -20,12 +20,12 @@ import org.yanbwe.modularshoot.component.ModularShootDataComponents;
  * {@code onHit}) that need to write per-gun state back to the gun that fired
  * the bullet. The class is not instantiable; every method is static and
  * side-effect free, so it is safe to call from any thread that holds a valid
- * {@link Level} reference (设计文档 §resolveGunFromSnapshot).</p>
+ * {@link Level} reference.</p>
  *
  * <p>The backtrack walks three links: snapshot &rarr; shooter uuid &rarr;
  * player &rarr; inventory stack. Each step is null-checked so the method never
  * throws; when any link is missing it returns {@code null} and the caller is
- * expected to fall back to per-player state (设计文档 §已知局限).</p>
+ * expected to fall back to per-player state.</p>
  */
 public final class GunResolver {
 
@@ -35,7 +35,7 @@ public final class GunResolver {
     /**
      * Resolves the gun ItemStack that fired the given bullet snapshot.
      *
-     * <p>Three-step backtrack algorithm (设计文档 §resolveGunFromSnapshot):</p>
+     * <p>Three-step backtrack algorithm:</p>
      * <ol>
      *   <li>Read {@link BulletSnapshot#getGunInstanceUuid()}; if {@code null}
      *       (independent firing such as turrets/traps) return {@code null}.</li>

@@ -10,7 +10,7 @@ import net.minecraft.resources.ResourceLocation;
 import org.jetbrains.annotations.Nullable;
 
 /**
- * Server-to-client bullet hit packet (设计文档 §BulletHitS2CPacket).
+ * Server-to-client bullet hit packet.
  *
  * <p>Sent by the server to inform clients that a bullet has impacted
  * something (entity, block, or pierced through a target) so they can play
@@ -31,6 +31,7 @@ import org.jetbrains.annotations.Nullable;
  *       拆成标志后非实体命中 1 字节、实体命中 2-4 字节，两种情形都不劣于
  *       {@code int}）</li>
  *   <li>{@code boolean} presence + {@code ResourceLocation} — 命中音效 ID（未配置时 presence 为 false）</li>
+ *   <li>{@code boolean} — 该次命中是否击杀目标（{@code kill}）</li>
  * </ol>
  *
  * <p>The hit position is transmitted as three primitive {@code double}s
@@ -48,6 +49,8 @@ import org.jetbrains.annotations.Nullable;
  *                    {@code hitType != ENTITY}
  * @param soundId    枪械定义 sounds 槽位解析出的命中音效 ID，未配置时为
  *                   null；客户端据此播放数据驱动音效
+ * @param kill       该次命中是否击杀了目标；仅实体命中可能为 true，
+ *                   客户端据此把准星命中标记染成击杀色
  */
 public record BulletHitS2CPacket(
         int bulletId,
@@ -56,7 +59,8 @@ public record BulletHitS2CPacket(
         double hitZ,
         HitType hitType,
         int hitEntityId,
-        @Nullable ResourceLocation soundId) implements CustomPacketPayload {
+        @Nullable ResourceLocation soundId,
+        boolean kill) implements CustomPacketPayload {
 
     /**
      * Kind of hit a bullet made, used by the client to select the correct
@@ -103,7 +107,7 @@ public record BulletHitS2CPacket(
      * @param packet the packet to serialize
      */
     private static void encode(RegistryFriendlyByteBuf buf, BulletHitS2CPacket packet) {
-        // 审查修复: bullet id 恒正（每维度从 1 起）→ varint 1-2 字节；实体 id
+        // bullet id 恒正（每维度从 1 起）→ varint 1-2 字节；实体 id
         // 用布尔标志 + 条件 varint——负数哨兵（NO_ENTITY = -1）的 varint 编码
         // 是 5 字节（比原 int 还多 1 字节），拆成标志后非实体命中仅 1 字节、
         // 实体命中 2-4 字节，两种情形都不劣于原 int。
@@ -118,6 +122,7 @@ public record BulletHitS2CPacket(
             buf.writeVarInt(packet.hitEntityId);
         }
         encodeNullableResourceLocation(buf, packet.soundId);
+        buf.writeBoolean(packet.kill);
     }
 
     /**
@@ -135,7 +140,8 @@ public record BulletHitS2CPacket(
         HitType hitType = HitType.values()[buf.readByte()];
         int hitEntityId = buf.readBoolean() ? buf.readVarInt() : NO_ENTITY;
         ResourceLocation soundId = decodeNullableResourceLocation(buf);
-        return new BulletHitS2CPacket(bulletId, hitX, hitY, hitZ, hitType, hitEntityId, soundId);
+        boolean kill = buf.readBoolean();
+        return new BulletHitS2CPacket(bulletId, hitX, hitY, hitZ, hitType, hitEntityId, soundId, kill);
     }
 
     // --- Nullable ResourceLocation helpers ------------------------------

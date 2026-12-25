@@ -10,7 +10,7 @@ import org.yanbwe.modularshoot.registry.ModularShootRegistries;
 
 /**
  * Query and registration API for the {@code modularshoot:gun_items} dynamic
- * registry — item→gun bindings (设计规格 物品绑定系统 §3).
+ * registry — item→gun bindings.
  *
  * <p>The gun-items registry is a datapack-driven dynamic registry registered
  * via NeoForge's {@code DataPackRegistryEvent} (see
@@ -20,7 +20,7 @@ import org.yanbwe.modularshoot.registry.ModularShootRegistries;
  * takes a {@link RegistryAccess} so the caller supplies the correct runtime
  * view.</p>
  *
- * <p>This class supports two registration paths (设计规格 物品绑定系统 §3.3):
+ * <p>This class supports two registration paths:
  * <ul>
  *   <li><b>Datapack JSON</b> &mdash; bindings loaded from
  *       {@code data/<namespace>/modularshoot/gun_items/<id>.json} during
@@ -30,7 +30,7 @@ import org.yanbwe.modularshoot.registry.ModularShootRegistries;
  *       {@link #registerBinding} during mod initialisation. Java-API-
  *       registered keys are marked with the framework's
  *       {@link RegistrationCoordinator} so that later datapack loads cannot
- *       override them (设计文档 §注册冲突与覆盖).</li>
+ *       override them.</li>
  * </ul>
  *
  * <p>Java-API-registered bindings are kept in an internal map and merged
@@ -38,18 +38,17 @@ import org.yanbwe.modularshoot.registry.ModularShootRegistries;
  * because they are not part of the per-world datapack registry instance.
  * When the same item id is bound by both sources, the Java-API binding
  * wins. Within the datapack source, multiple bindings for the same item id
- * are resolved by <b>lexicographically smallest entry key</b> (设计规格
- * 物品绑定系统 §3.2).</p>
+ * are resolved by <b>lexicographically smallest entry key</b>.</p>
  *
  * <p>All index bookkeeping (reverse indexes, per-registry caches, conflict
  * resolution) is shared with the plugin side through the generic
- * {@link BindingIndex} (审查 O3); this class only adapts the gun-specific
+ * {@link BindingIndex}; this class only adapts the gun-specific
  * result type. All methods are static utility methods; the class is not
  * instantiable.</p>
  */
 public final class GunItemBindingRegistry {
 
-    /** Shared dual-channel index for gun item bindings (审查 O3). */
+    /** Shared dual-channel index for gun item bindings. */
     private static final BindingIndex<GunItemBinding> INDEX =
             new BindingIndex<>(ModularShootRegistries.GUN_ITEMS_KEY, GunItemBinding::itemId);
 
@@ -64,22 +63,22 @@ public final class GunItemBindingRegistry {
      * <p>Must be called during mod initialisation (before datapack loading
      * begins). The entry key is marked with
      * {@link RegistrationCoordinator#markJavaApiRegistered} so that any
-     * later datapack JSON attempting to register the same key is rejected
-     * (设计文档 §注册冲突与覆盖).</p>
+     * later datapack JSON attempting to register the same key is rejected.</p>
      *
      * <p>Re-registering the same key replaces the previous binding (the
      * {@link RegistrationCoordinator} mark is idempotent); when the
      * replacement changes the bound item id the stale reverse-index entry for
-     * the old item is repaired (审查 R5).</p>
+     * the old item is repaired.</p>
      *
      * @param key     the binding's entry key, e.g. {@code mypack:rifle_binding};
      *                must not be {@code null}
      * @param binding the item→gun binding; must not be {@code null}
      */
-    public static void registerBinding(ResourceLocation key, GunItemBinding binding) {
+    public static org.yanbwe.modularshoot.registry.RegistrationHandle registerBinding(ResourceLocation key, GunItemBinding binding) {
         Objects.requireNonNull(key, "key");
         Objects.requireNonNull(binding, "binding");
         INDEX.register(key, binding);
+        return org.yanbwe.modularshoot.registry.RegistrationHandle.of("gun_items", key, () -> INDEX.unregister(key, binding));
     }
 
     /**
@@ -102,15 +101,14 @@ public final class GunItemBindingRegistry {
     // ---- Query methods --------------------------------------------------
 
     /**
-     * Resolves the gun id bound to an item id (设计规格 物品绑定系统 §3.3).
+     * Resolves the gun id bound to an item id.
      *
      * <p>Java-API-registered bindings (via {@link #registerBinding}) take
      * priority over datapack bindings for the same item id; the Java-API
      * store is consulted first. When no Java-API binding matches, the
      * {@code modularshoot:gun_items} datapack registry is consulted;
      * multiple datapack bindings for the same item id are resolved by
-     * {@link #findByItem} (lexicographically smallest entry key, 设计规格
-     * §3.2).</p>
+     * {@link #findByItem} (lexicographically smallest entry key).</p>
      *
      * @param access the runtime registry view (from a loaded world)
      * @param itemId the bound item's registry id, e.g.
@@ -128,7 +126,7 @@ public final class GunItemBindingRegistry {
      * plain entries map (entry key &rarr; binding).
      *
      * <p>When multiple entries bind the same item id, the entry with the
-     * <b>lexicographically smallest key</b> wins (设计规格 物品绑定系统 §3.2).
+     * <b>lexicographically smallest key</b> wins.
      * Package-private pure function for direct unit testing.</p>
      *
      * @param entries the entries to index (entry key &rarr; binding)
@@ -146,7 +144,7 @@ public final class GunItemBindingRegistry {
      * side effects and does not touch the registry or the Java-API store, so
      * it is directly unit-testable. When multiple entries bind the same item
      * id, the entry with the <b>lexicographically smallest key</b> wins
-     * (deterministic conflict resolution, 设计规格 物品绑定系统 §3.2).</p>
+     * (deterministic conflict resolution).</p>
      *
      * @param entries the entries to scan (typically a datapack registry's
      *                entry set converted to a map, keyed by entry key)

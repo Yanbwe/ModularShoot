@@ -12,20 +12,20 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.ItemStack;
-import org.yanbwe.modularshoot.ModularShootAPI;
+import org.yanbwe.modularshoot.api.ModularShootAPI;
 import org.yanbwe.modularshoot.component.GunData;
 import org.yanbwe.modularshoot.registry.gun.GunDefinition;
 import org.yanbwe.modularshoot.variant.VariantPoolService;
 
 /**
  * {@code /modularshoot variants} subcommand: previews the per-shot variant
- * pool of the executor's main-hand gun (机制四, 规格 §6).
+ * pool of the executor's main-hand gun.
  *
  * <p>Reports every candidate with its final weight and derived percentage —
  * the gun's declared {@code variants}, each valid installed plugin's
  * {@code adds_variants} (summed), every registered contributor's weight
- * modifiers (三阶段计算), and the implicit normal-bullet fallback (weight
- * {@code 1.0}) when the gun declares no {@code variants} (规格 §6.4).
+ * modifiers (applied in three stages), and the implicit normal-bullet
+ * fallback (weight {@code 1.0}) when the gun declares no {@code variants}.
  * Probabilities are computed server-side via
  * {@link VariantPoolService#previewPool}, so they reflect the exact pool a
  * roll would sample — including Java-API contributor modifiers the client
@@ -55,9 +55,11 @@ public final class VariantsSubcommand {
                     .withStyle(ChatFormatting.YELLOW));
             return 0;
         }
-        Optional<GunData> gunData = ModularShootAPI.getGunData(gun);
+        Optional<GunData> gunData = Optional.ofNullable(
+                gun.get(org.yanbwe.modularshoot.component.ModularShootDataComponents.GUN_DATA.get()));
         Optional<GunDefinition> gunDef = gunData.flatMap(data ->
-                ModularShootAPI.getGunDefinition(player.registryAccess(), data.gunId()));
+                ModularShootAPI.getGunDefinition(player.registryAccess(), data.gunId()))
+                .map(org.yanbwe.modularshoot.api.GunView::definition);
         if (gunData.isEmpty() || gunDef.isEmpty()) {
             source.sendFailure(Component.translatable("modularshoot.command.no_gun")
                     .withStyle(ChatFormatting.YELLOW));

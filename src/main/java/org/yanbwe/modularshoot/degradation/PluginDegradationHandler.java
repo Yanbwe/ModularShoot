@@ -9,7 +9,7 @@ import org.yanbwe.modularshoot.plugin.PluginRegistry;
 
 /**
  * Centralised handler for the <em>plugin definition missing</em> degradation
- * path (设计文档 §插件 pluginId 失效降级, lines 2325-2330).
+ * path.
  *
  * <p>When a gun carries a {@link PluginInstance} whose {@code pluginId} no
  * longer resolves to a registered {@code PluginDefinition} in the
@@ -33,7 +33,7 @@ import org.yanbwe.modularshoot.plugin.PluginRegistry;
  * <p>This class is the single source of truth for the "is this plugin
  * degraded?" decision. The attribute-modifier service, trait-merge service
  * and uninstall service all delegate here so the predicate lives in one
- * place (设计文档 §单一职责).</p>
+ * place.</p>
  *
  * <p>All methods are static utility methods; the class is not
  * instantiable.</p>
@@ -68,12 +68,11 @@ public final class PluginDegradationHandler {
      * Builds the grey tooltip display name for a degraded plugin instance.
      *
      * <p>The format is {@code "[失效插件] <path>"} (localised via the
-     * {@code modularshoot.tooltip.degraded_plugin} key, English: "Broken
-     * plugin <path>") where {@code <path>} is the path segment of the plugin
+     * {@code modularshoot.tooltip.degraded_plugin} key, English:
+     * {@code "Broken plugin <path>"}) where {@code <path>} is the path segment of the plugin
      * id (e.g. for {@code modularshoot:rapid_barrel} the path is
      * {@code rapid_barrel}). The whole line is styled grey and carries no
-     * brief or description, matching the design spec for the plugin tooltip
-     * bar (设计文档 §插件栏降级显示).</p>
+     * brief or description, matching the compact plugin tooltip bar.</p>
      *
      * @param instance the degraded plugin instance; must not be {@code null}
      * @return a grey {@link Component} rendering {@code "[失效插件] <path>"}

@@ -27,16 +27,14 @@ import org.jetbrains.annotations.Nullable;
  * field (omitted for {@code null} UUID values). The entry keys stay in
  * sync with {@link StateValueCodecs}; the strong-typed fast read/write
  * branch lives in {@link StateValueCodecs#encodeEntryFast} and
- * {@link StateValueCodecs#decodeEntryFast} (审查任务 3.2).</p>
+ * {@link StateValueCodecs#decodeEntryFast}.</p>
  *
  * <p>All methods are pure: they never mutate their input tags. Mutating
  * methods return a <em>new</em> {@link CompoundTag} instance, except for the
  * 同值短路: when the value being written is identical to the stored entry, the
  * <em>same</em> source tag instance is returned (shared, never copied) so
- * unchanged writes cost zero deep-copies (审查任务 3.1 — 避免每键整表深拷贝的
- * 落地点). There is intentionally no multi-key batch API: the codebase has no
- * production multi-key write path, and per the 3.1 review the unfinished
- * batch API was removed as dead code rather than kept unused.</p>
+ * unchanged writes cost zero deep-copies. There is intentionally no multi-key
+ * batch API: the codebase has no production multi-key write path.</p>
  *
  * @see StateValueCodecs
  * @see org.yanbwe.modularshoot.component.GunData
@@ -59,7 +57,6 @@ public final class GunStateStorage {
      *       because the value type cannot be determined and no value can
      *       be synthesised.</li>
      * </ul>
-     * </p>
      *
      * @param stateTag       the per-gun state compound tag
      * @param stateId        the state id to read
@@ -82,10 +79,10 @@ public final class GunStateStorage {
         }
         final CompoundTag entryTag = stateTag.getCompound(key);
         final StateValueType type = def.valueType();
-        // Fast strong-typed read branch (审查任务 3.2): decodes directly from
+        // Fast strong-typed read branch: decodes directly from
         // the entry compound, avoiding the per-read DataFixerUpper codec stack.
         // Handles a missing "value" field as the type's zero value; a mistyped
-        // value degrades to zero + rate-limited WARN (审查 R4).
+        // value degrades to zero + rate-limited WARN.
         return StateValueCodecs.decodeEntryFast(type, entryTag, stateId);
     }
 
@@ -106,7 +103,7 @@ public final class GunStateStorage {
      * to the stored entry (type + encoded value), the source tag is returned
      * <em>as-is</em> instead of performing a whole-table {@code copy()}. This
      * avoids the per-write deep-copy of the entire state table when a caller
-     * writes an unchanged value (审查优化 P：同值不深拷贝).</p>
+     * writes an unchanged value.</p>
      *
      * @param stateTag       the source state compound tag (not mutated)
      * @param stateId        the state id to write
@@ -133,7 +130,7 @@ public final class GunStateStorage {
         final String key = stateId.toString();
         // 同值短路：新旧 entry 完全一致时直接返回源 tag（零深拷贝、零分配）。
         // 高频写相同值（heat 累积等）若每 tick 写相同值，此检查避免每次
-        // copy() 整张状态表（审查优化 P：同值不深拷贝）。
+        // copy() 整张状态表。
         if (stateTag.contains(key, Tag.TAG_COMPOUND)
                 && stateTag.getCompound(key).equals(entryTag)) {
             return stateTag;
@@ -154,7 +151,7 @@ public final class GunStateStorage {
      */
     private static CompoundTag encodeEntry(
             StateValueType type, @Nullable Object value, RegistryAccess registryAccess) {
-        // Fast strong-typed write branch (审查任务 3.2): writes directly into
+        // Fast strong-typed write branch: writes directly into
         // the entry compound with putInt/putLong/..., avoiding the per-write
         // DataFixerUpper codec stack. Produces the same {type, value} format.
         final CompoundTag entryTag = new CompoundTag();
@@ -187,7 +184,7 @@ public final class GunStateStorage {
      * whose state id is not registered in the {@code modularshoot:states}
      * registry are preserved as their raw entry {@link CompoundTag} so a
      * full {@code stateMap()}&harr;{@code withStateMap()} round-trip is
-     * lossless (W26 fix).</p>
+     * lossless.</p>
      *
      * @param stateTag       the per-gun state compound tag
      * @param registryAccess the runtime registry view

@@ -54,6 +54,7 @@ import net.minecraft.world.ticks.LevelTickAccess;
 import org.jetbrains.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.yanbwe.modularshoot.trait.TraitHookRegistryTestSupport;
 import org.yanbwe.modularshoot.component.GunData;
 import org.yanbwe.modularshoot.trait.TraitHookRegistry;
 
@@ -110,7 +111,7 @@ class CreationCoordinatorTest {
 
     @BeforeEach
     void setUp() {
-        TraitHookRegistry.clear();
+        TraitHookRegistryTestSupport.clear();
         List<Registry<?>> all = new ArrayList<>();
         BuiltInRegistries.REGISTRY.stream().forEach(all::add);
         all.add(damageTypes());

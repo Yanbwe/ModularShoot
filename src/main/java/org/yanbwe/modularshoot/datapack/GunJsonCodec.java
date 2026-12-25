@@ -21,7 +21,7 @@ import org.yanbwe.modularshoot.registry.gun.GunDefinition;
  * {@code data/<namespace>/modularshoot/guns/<gun_id>.json}. The vanilla
  * datapack registry mechanism resolves the path and feeds the parsed JSON
  * element to {@link GunDefinition#CODEC}; this class exposes the same
- * decode step as a reusable static method (设计文档 §枪械数据包JSON格式).</p>
+ * decode step as a reusable static method.</p>
  *
  * <p>All methods are pure: they have no side effects and do not touch any
  * registry. Post-load validation (checking internal consistency of a parsed
@@ -29,8 +29,8 @@ import org.yanbwe.modularshoot.registry.gun.GunDefinition;
  * by {@link GunDatapackLoader}.</p>
  *
  * <h2>Fault tolerance &mdash; per-entry isolation</h2>
- * <p>设计文档 §数据包 JSON 加载失败的错误处理 requires that "对每条 JSON
- * 独立 try-catch，任何单条失败都被隔离". This is implemented at two
+ * <p>Each JSON entry is parsed independently: a failure in one entry must not
+ * abort the others. This is implemented at two
  * layers:</p>
  * <ol>
  *   <li><b>Vanilla pipeline (runtime datapack loading)</b> &mdash; when the
@@ -74,8 +74,7 @@ import org.yanbwe.modularshoot.registry.gun.GunDefinition;
  *   <li>{@code bullet_style} — optional projectile appearance; absent →
  *       default bullet appearance (pure collision body)</li>
  *   <li>{@code variants} — optional variant id → base weight map feeding the
- *       per-shot variant pool (设计规格 §6.2 来源表：枪械声明变体 id +
- *       base_weight); absent → empty map (no variants declared)</li>
+ *       per-shot variant pool; absent → empty map (no variants declared)</li>
  * </ul>
  *
  * @see GunDefinition#CODEC
@@ -94,19 +93,17 @@ public final class GunJsonCodec {
      * {@code fieldOf} (not {@code optionalFieldOf}) in the codec, so a
      * missing {@code texture} key causes the parse to fail with an error
      * message — satisfying the "texture required" constraint at the codec
-     * layer. All other fields are optional with codec-level defaults
-     * (设计文档 §可选字段缺失时使用框架默认值).</p>
+     * layer. All other fields are optional with codec-level defaults.</p>
      *
-     * <h2>Batch parsing &mdash; caller must isolate entries</h2>
+     * <h4>Batch parsing &mdash; caller must isolate entries</h4>
      * <p>This method throws on parse failure (via {@code getOrThrow}). When
      * parsing a <em>batch</em> of JSON entries outside the vanilla pipeline,
      * the caller <strong>must</strong> wrap each call in its own try-catch
-     * to achieve per-entry fault isolation (设计文档 §数据包 JSON 加载失败
-     * 的错误处理: "对每条 JSON 独立 try-catch"). Alternatively, use
+     * to achieve per-entry fault isolation. Alternatively, use
      * {@link #parseSafe(JsonElement)} which returns a {@link DataResult}
      * without throwing, making batch isolation straightforward:</p>
      * <pre>{@code
-     * for (JsonElement json : batch) {
+     * for (JsonElement json: batch) {
      *     DataResult<GunDefinition> result = GunJsonCodec.parseSafe(json);
      *     if (result.result().isPresent()) {
      *         // use result.result().get()

@@ -9,11 +9,11 @@ import org.yanbwe.modularshoot.registry.gun.BulletStyle;
 
 /**
  * Immutable aggregated visual style produced by
- * {@link VisualCompositionService#compose} at bullet creation time
- * (设计规格 §3.4 / §4.2 算法末). One bullet corresponds to exactly one
+ * {@link VisualCompositionService#compose} at bullet creation time.
+ * One bullet corresponds to exactly one
  * {@code ComposedBulletStyle}, cached on
  * {@link org.yanbwe.modularshoot.bullet.BulletRecord} for the bullet's entire
- * lifetime (设计规格 §2.1 "创建瞬间冻结"). Subsequent
+ * lifetime. Subsequent
  * {@code BulletSyncService.toFullBulletEntry} invocations re-read this cached
  * value rather than recomputing the composition each tick.
  *
@@ -47,13 +47,13 @@ public record ComposedBulletStyle(
             Optional.of(ResourceLocation.fromNamespaceAndPath("modularshoot", "textures/bullet/default.png")),
             Optional.empty());
 
-    /** Default composed style for "everything missing" degradation (spec §5 last two rows). */
+    /** Default composed style for "everything missing" degradation. */
     public static final ComposedBulletStyle DEFAULT = new ComposedBulletStyle(
             FALLBACK_BASE, 1.0f, WHITE_TINT, List.of());
 
     /**
      * Per-layer serialised data — one entry per {@code attach_layer} modifier
-     * across all sources (spec §4.3 LayerEntry). Float scalars rather than
+     * across all sources. Float scalars rather than
      * Vector4f/Vec3 keep the wire record flat (matches
      * {@code FullBulletEntry.LayerEntryFull} style).
      *

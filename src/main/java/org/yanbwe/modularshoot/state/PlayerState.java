@@ -4,16 +4,19 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import net.minecraft.core.RegistryAccess;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Player;
 import org.jetbrains.annotations.Nullable;
+import org.yanbwe.modularshoot.api.ApiErrorCode;
+import org.yanbwe.modularshoot.api.ApiResult;
 
 /**
  * Type-safe read/write view over a {@link Player}'s per-player state payload.
  *
  * <p>This is the per-player counterpart to {@code GunState}: the two share an
- * identical method surface (设计文档 §读写 API — PlayerState 签名同 GunState),
+ * identical method surface,
  * differing only in the owning object ({@link Player} vs an
  * {@link net.minecraft.world.item.ItemStack}) and the ownership domain
  * enforced on lookup ({@link StateDomain#PLAYER} vs {@link StateDomain#GUN}).
@@ -29,20 +32,16 @@ import org.jetbrains.annotations.Nullable;
  * always present (unlike the optional {@code GunData} component on a gun
  * stack).</p>
  *
- * <p><strong>错误处理</strong> — every accessor degrades gracefully
- * and never throws (设计文档 §错误处理):
- * <ul>
- *   <li>Unregistered state id → returns the type's zero value (get) or
- *       skips the write (set), plus one rate-limited {@code WARN} via
- *       {@link StateWarnLogger#warnUnregistered}.</li>
- *   <li>Registered with a non-{@link StateDomain#PLAYER} domain → zero value /
- *       skipped write, plus {@link StateWarnLogger#warnDomainMismatch}.</li>
- *   <li>Registered with a value type that does not match the accessor (e.g.
- *       registered as {@code int} but read via {@link #getDouble}) → zero
- *       value / skipped write, plus
- *       {@link StateWarnLogger#warnTypeMismatch}.</li>
- * </ul>
- * </p>
+ * <p><strong>错误处理</strong> — getters remain total and return the type's
+ * zero value for an unregistered id, a non-{@link StateDomain#PLAYER} domain
+ * or a mismatched accessor, emitting one rate-limited {@code WARN} through
+ * {@link StateWarnLogger}. Typed writes and {@link #clearState} return an
+ * {@link ApiResult}: a rejected operation leaves the player data unchanged
+ * and reports {@link ApiErrorCode#STATE_NOT_REGISTERED},
+ * {@link ApiErrorCode#WRONG_DOMAIN}, {@link ApiErrorCode#TYPE_MISMATCH} or
+ * {@link ApiErrorCode#INVALID_VALUE} with a localizable message. Same-value
+ * writes and clearing an absent/default-valued key return success without
+ * writing.</p>
  *
  * <p>The zero values are: {@code int→0}, {@code long→0L},
  * {@code double→0.0}, {@code float→0.0f}, {@code boolean→false},
@@ -51,7 +50,7 @@ import org.jetbrains.annotations.Nullable;
  * <p>Instances are lightweight value views; they are not cached and may be
  * created freely via {@link #of}.</p>
  *
- * <p><strong>同步节流（任务 3.3）</strong> — genuine writes still call
+ * <p><strong>同步节流</strong> — genuine writes still call
  * {@link Player#setData} immediately so local reads and NBT persistence stay
  * correct, but the {@code PLAYER_STATE} attachment is no longer auto-synced to
  * clients on every {@code setData}. Instead the write path flags the player
@@ -65,7 +64,7 @@ import org.jetbrains.annotations.Nullable;
  * @see PlayerStateData
  * @see ModularShootAttachmentTypes#PLAYER_STATE
  */
-public final class PlayerState {
+public final class PlayerState implements org.yanbwe.modularshoot.api.PlayerStateView {
     private final Player player;
     private final RegistryAccess registryAccess;
 
@@ -76,7 +75,7 @@ public final class PlayerState {
 
     /**
      * Creates a {@link PlayerState} view over the given player, deriving the
-     * {@link RegistryAccess} from the player itself (设计文档 §读写 API).
+     * {@link RegistryAccess} from the player itself.
      *
      * @param player the player whose state is read/written
      * @return a new {@link PlayerState}
@@ -91,8 +90,7 @@ public final class PlayerState {
      * explicit {@link RegistryAccess}.
      *
      * <p>Package-private: external callers should prefer {@link #of(Player)}
-     * which derives the registry view from the player (设计文档 §读写 API —
-     * 无 RegistryAccess 参数). This overload is retained for internal
+     * which derives the registry view from the player. This overload is retained for internal
      * state-package classes that already hold a {@link RegistryAccess}.</p>
      *
      * @param player         the player whose state is read/written
@@ -195,8 +193,9 @@ public final class PlayerState {
      * @param stateId the state id to write
      * @param value   the value to write
      */
-    public void setInt(ResourceLocation stateId, int value) {
-        setTypedValue(stateId, StateValueType.INT, value);
+    @Override
+    public ApiResult<Void> setInt(ResourceLocation stateId, int value) {
+        return setTypedValue(stateId, StateValueType.INT, value);
     }
 
     /**
@@ -205,8 +204,9 @@ public final class PlayerState {
      * @param stateId the state id to write
      * @param value   the value to write
      */
-    public void setLong(ResourceLocation stateId, long value) {
-        setTypedValue(stateId, StateValueType.LONG, value);
+    @Override
+    public ApiResult<Void> setLong(ResourceLocation stateId, long value) {
+        return setTypedValue(stateId, StateValueType.LONG, value);
     }
 
     /**
@@ -215,8 +215,9 @@ public final class PlayerState {
      * @param stateId the state id to write
      * @param value   the value to write
      */
-    public void setDouble(ResourceLocation stateId, double value) {
-        setTypedValue(stateId, StateValueType.DOUBLE, value);
+    @Override
+    public ApiResult<Void> setDouble(ResourceLocation stateId, double value) {
+        return setTypedValue(stateId, StateValueType.DOUBLE, value);
     }
 
     /**
@@ -225,8 +226,9 @@ public final class PlayerState {
      * @param stateId the state id to write
      * @param value   the value to write
      */
-    public void setFloat(ResourceLocation stateId, float value) {
-        setTypedValue(stateId, StateValueType.FLOAT, value);
+    @Override
+    public ApiResult<Void> setFloat(ResourceLocation stateId, float value) {
+        return setTypedValue(stateId, StateValueType.FLOAT, value);
     }
 
     /**
@@ -235,19 +237,21 @@ public final class PlayerState {
      * @param stateId the state id to write
      * @param value   the value to write
      */
-    public void setBoolean(ResourceLocation stateId, boolean value) {
-        setTypedValue(stateId, StateValueType.BOOLEAN, value);
+    @Override
+    public ApiResult<Void> setBoolean(ResourceLocation stateId, boolean value) {
+        return setTypedValue(stateId, StateValueType.BOOLEAN, value);
     }
 
     /**
      * Writes a {@code String}-typed per-player state. A {@code null} value is
-     * treated as the zero value {@code ""} so that no exception escapes.
+     * treated as the zero value {@code ""}.
      *
      * @param stateId the state id to write
      * @param value   the value to write; {@code null} is coerced to {@code ""}
      */
-    public void setString(ResourceLocation stateId, @Nullable String value) {
-        setTypedValue(stateId, StateValueType.STRING, value == null ? "" : value);
+    @Override
+    public ApiResult<Void> setString(ResourceLocation stateId, @Nullable String value) {
+        return setTypedValue(stateId, StateValueType.STRING, value == null ? "" : value);
     }
 
     /**
@@ -257,8 +261,9 @@ public final class PlayerState {
      * @param stateId the state id to write
      * @param value   the value to write; {@code null} is allowed
      */
-    public void setUuid(ResourceLocation stateId, @Nullable UUID value) {
-        setTypedValue(stateId, StateValueType.UUID, value);
+    @Override
+    public ApiResult<Void> setUuid(ResourceLocation stateId, @Nullable UUID value) {
+        return setTypedValue(stateId, StateValueType.UUID, value);
     }
 
     // ------------------------------------------------------------------
@@ -292,11 +297,14 @@ public final class PlayerState {
      * Removes a state key from this player, restoring it to its default value
      * on the next read.
      *
-     * <p>No registry validation is performed because removal does not need
-     * to know the value type. The operation is always safe and never
-     * throws.</p>
+     * <p>The id must be registered in the {@link StateDomain#PLAYER} domain;
+     * otherwise the call fails with {@link ApiErrorCode#STATE_NOT_REGISTERED}
+     * or {@link ApiErrorCode#WRONG_DOMAIN} and does not modify the player. The
+     * registered value type is not checked because removal is type-agnostic.
+     * Removing an absent or default-valued key returns success without a
+     * write.</p>
      *
-     * <p><strong>Short-circuit (阶段 7 / 任务 7.1):</strong> consistent with
+     * <p><strong>Short-circuit:</strong> consistent with
      * the same-value short-circuit in {@link #setTypedValue}, clearing a key
      * that is absent or already holds the default value — where removal would
      * not change the next read — skips {@link Player#setData} and
@@ -304,18 +312,34 @@ public final class PlayerState {
      * spurious throttled sync.</p>
      *
      * @param stateId the state id to remove
+     * @return the clear result; failures carry a code and leave state unchanged
      */
-    public void clearState(ResourceLocation stateId) {
+    @Override
+    public ApiResult<Void> clearState(ResourceLocation stateId) {
+        Objects.requireNonNull(stateId, "stateId");
+        final Optional<StateDefinition> opt = StateRegistry.getState(registryAccess, stateId);
+        if (opt.isEmpty()) {
+            StateWarnLogger.warnUnregistered(stateId);
+            return ApiResult.failure(ApiErrorCode.STATE_NOT_REGISTERED,
+                    Component.translatable("modularshoot.api.error.state_not_registered", stateId.toString()));
+        }
+        final StateDefinition def = opt.get();
+        if (def.domain() != StateDomain.PLAYER) {
+            StateWarnLogger.warnDomainMismatch(stateId, StateDomain.PLAYER, def.domain());
+            return ApiResult.failure(ApiErrorCode.WRONG_DOMAIN,
+                    Component.translatable("modularshoot.api.error.wrong_domain", stateId.toString()));
+        }
         final PlayerStateData current = currentPlayerData();
         // 键不存在（读取已得默认值）或值已是默认值时，清除不产生任何实际
         // 变化——与 setTypedValue 的同值短路保持一致，跳过 setData 与
-        // markDirty（阶段 7 / 任务 7.1）。
+        // markDirty。
         if (shouldSkipClear(current, stateId, registryAccess)) {
-            return;
+            return ApiResult.success();
         }
         final PlayerStateData newData = current.clearStateValue(stateId);
         player.setData(ModularShootAttachmentTypes.PLAYER_STATE.get(), newData);
         markDirtyIfServer();
+        return ApiResult.success();
     }
 
     /**
@@ -326,8 +350,7 @@ public final class PlayerState {
      * <p>Used both by {@link #clearState} (to skip {@code setData} and
      * {@code markDirty} on a no-op clear) and by headless unit tests, which
      * assert the short-circuit decision without constructing a real
-     * {@link Player} (阶段 7 / 任务 7.1 — 最小可测 seam, mirroring
-     * {@link #writeIfChanged}). When {@code true}, removing the key would not
+     * {@link Player}. When {@code true}, removing the key would not
      * change the next read, so the write-back path is skipped entirely.</p>
      *
      * @param data           the current per-player payload (never {@code null})
@@ -355,8 +378,9 @@ public final class PlayerState {
      * {@link StateValueType}.
      *
      * <p>On any mismatch a single rate-limited {@code WARN} is emitted via
-     * {@link StateWarnLogger} and {@code null} is returned so the caller can
-     * short-circuit to a zero value or skipped write.</p>
+     * {@link StateWarnLogger} and {@code null} is returned so the getter can
+     * substitute its zero value. Typed writes use result-returning validation
+     * so the exact {@link ApiErrorCode} is preserved.</p>
      *
      * @param stateId       the state id to validate
      * @param requestedType the {@link StateValueType} the accessor expects
@@ -417,12 +441,11 @@ public final class PlayerState {
      * Validates and writes a state value, persisting the updated
      * {@link PlayerStateData} back onto the player.
      *
-     * <p>Validation failures skip the write. The
-     * {@link PlayerStateData#withStateValue} call is guarded so that no
-     * {@link IllegalArgumentException} can escape even on an unexpected
-     * type mismatch.</p>
+     * <p>Validation failures return a failed {@link ApiResult} without
+     * modifying the player. An unexpected codec rejection is converted to
+     * {@link ApiErrorCode#INVALID_VALUE} and logged; it is never swallowed.</p>
      *
-     * <p><strong>同步节流（任务 3.3）：</strong> the {@code setData} writer is
+     * <p><strong>同步节流：</strong> the {@code setData} writer is
      * chained with {@link #markDirtyIfServer()} so a genuine change schedules a
      * throttled client sync instead of NeoForge's automatic per-{@code setData}
      * attachment sync (which has been removed from
@@ -432,13 +455,35 @@ public final class PlayerState {
      * @param stateId       the state id to write
      * @param requestedType the declared type the accessor expects
      * @param value         the value to write; {@code null} is only valid for UUID
+     * @return the write result with a code and message on failure
      */
-    private void setTypedValue(ResourceLocation stateId, StateValueType requestedType, @Nullable Object value) {
-        final StateDefinition def = validateState(stateId, requestedType);
-        if (def == null) {
-            return;
+    @Override
+    public ApiResult<Void> setTypedValue(ResourceLocation stateId, StateValueType requestedType, @Nullable Object value) {
+        Objects.requireNonNull(stateId, "stateId");
+        Objects.requireNonNull(requestedType, "requestedType");
+        final Optional<StateDefinition> opt = StateRegistry.getState(registryAccess, stateId);
+        if (opt.isEmpty()) {
+            StateWarnLogger.warnUnregistered(stateId);
+            return ApiResult.failure(ApiErrorCode.STATE_NOT_REGISTERED,
+                    Component.translatable("modularshoot.api.error.state_not_registered", stateId.toString()));
         }
-        writeIfChanged(currentPlayerData(), stateId, requestedType, registryAccess, value,
+        final StateDefinition def = opt.get();
+        if (def.domain() != StateDomain.PLAYER) {
+            StateWarnLogger.warnDomainMismatch(stateId, StateDomain.PLAYER, def.domain());
+            return ApiResult.failure(ApiErrorCode.WRONG_DOMAIN,
+                    Component.translatable("modularshoot.api.error.wrong_domain", stateId.toString()));
+        }
+        if (def.valueType() != requestedType) {
+            StateWarnLogger.warnTypeMismatch(stateId, def.valueType(), javaClassOf(requestedType));
+            return ApiResult.failure(ApiErrorCode.TYPE_MISMATCH,
+                    Component.translatable("modularshoot.api.error.type_mismatch", stateId.toString()));
+        }
+        if (!StateValueCodecs.isTypeMatch(requestedType, value)) {
+            StateWarnLogger.warnTypeMismatch(stateId, requestedType, value == null ? null : value.getClass());
+            return ApiResult.failure(ApiErrorCode.INVALID_VALUE,
+                    Component.translatable("modularshoot.api.error.invalid_value", stateId.toString()));
+        }
+        return writeIfChanged(currentPlayerData(), stateId, requestedType, registryAccess, value,
                 newData -> {
                     player.setData(ModularShootAttachmentTypes.PLAYER_STATE.get(), newData);
                     markDirtyIfServer();
@@ -466,7 +511,7 @@ public final class PlayerState {
      * current payload and a {@code writer} callback so the same-value
      * short-circuit gate can be tested (and the {@code setData} write-back
      * asserted absent) without constructing a real {@link Player}
-     * (3.1 审查 Medium 3 — 最小可测 seam). In production {@code writer}
+     * (3.1). In production {@code writer}
      * installs the new payload back onto the player via
      * {@link Player#setData}; tests provide a recording writer.</p>
      *
@@ -487,11 +532,10 @@ public final class PlayerState {
      * @param value          the value to write; {@code null} is only valid for UUID
      * @param writer         invoked exactly once with the new payload when the
      *                       value differs; never invoked when short-circuited
-     * @throws IllegalArgumentException when the value's runtime type does not
-     *         match the registered declared type (thrown from
-     *         {@link PlayerStateData#withStateValue} before {@code writer})
+     * @return success for an applied or short-circuited write; a failure with
+     *         {@link ApiErrorCode#INVALID_VALUE} when the codec rejects the value
      */
-    static void writeIfChanged(PlayerStateData data, ResourceLocation stateId,
+    static ApiResult<Void> writeIfChanged(PlayerStateData data, ResourceLocation stateId,
             StateValueType requestedType, RegistryAccess registryAccess, @Nullable Object value,
             java.util.function.Consumer<PlayerStateData> writer) {
         // 值未变化 → 跳过整次写路径（深层拷贝 + attachment setData + 网络同步）。
@@ -501,13 +545,16 @@ public final class PlayerState {
         // 由调用方标记 dirty 以进入节流同步。
         final Object previous = data.getStateValue(stateId, registryAccess);
         if (Objects.equals(previous, value)) {
-            return;
+            return ApiResult.success();
         }
         try {
             final PlayerStateData newData = data.withStateValue(stateId, value, registryAccess);
             writer.accept(newData);
+            return ApiResult.success();
         } catch (IllegalArgumentException ex) {
             StateWarnLogger.warnTypeMismatch(stateId, requestedType, value == null ? null : value.getClass());
+            return ApiResult.failure(ApiErrorCode.INVALID_VALUE,
+                    Component.translatable("modularshoot.api.error.invalid_value", stateId.toString()));
         }
     }
 

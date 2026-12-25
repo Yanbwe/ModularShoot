@@ -30,7 +30,7 @@ import org.yanbwe.modularshoot.plugin.TextureOverlay;
  * plugins, preparing them for 2D layer compositing by
  * {@link CompositeTextureBuilder}.
  *
- * <p>The design doc (§插件纹理叠加) specifies the render flow: collect every
+ * <p>The render flow is: collect every
  * installed plugin that declares a {@code texture_overlay}, sort by
  * {@code layer} from low to high, break ties by installation order (earlier
  * install first), then stack the overlays from bottom to top so a higher layer
@@ -49,8 +49,8 @@ import org.yanbwe.modularshoot.plugin.TextureOverlay;
  * {@link #collectOverlayLayers}.</p>
  *
  * <p><b>Registry availability:</b> the {@code modularshoot:plugins} registry
- * is datapack-driven and <strong>empty on the main menu</strong>
- * (设计文档 §加载顺序). When {@code registryAccess} points at an unloaded
+ * is datapack-driven and <strong>empty on the main menu</strong>.
+ * When {@code registryAccess} points at an unloaded
  * world, {@link PluginRegistry#getPlugin} returns {@code Optional.empty()}
  * and the offending plugin is silently skipped, yielding an empty overlay
  * list. Callers should supply
@@ -96,7 +96,7 @@ public final class PluginOverlayCompositor {
      * layers and the whole-gun outlines (in installation order).
      *
      * <p>Implemented as a plain final class rather than a record so it can
-     * carry the render-thread-only texture-key memo (审查 O5); records cannot
+     * carry the render-thread-only texture-key memo; records cannot
      * declare instance fields. Instances are cached in
      * {@link #RENDER_DATA_CACHE} and reused across frames by identity.</p>
      */
@@ -143,7 +143,7 @@ public final class PluginOverlayCompositor {
             return gunOutlinePluginIds;
         }
 
-        // 审查 O5: 单槽位 memo 的 {@link DynamicGunTextureCache.Key}。render data
+        // 单槽位 memo 的 {@link DynamicGunTextureCache.Key}。render data
         // 实例本身被 LRU 缓存、跨帧复用，将缓存键（含其重量级 hash）挂在实例上可避免
         // 每次物品绘制都重建 Key 并重算全部散列。renderTexture/modifierVersion
         // 在本类外部解析，因此作为 memo 守卫的一部分。仅渲染线程访问。
@@ -154,8 +154,7 @@ public final class PluginOverlayCompositor {
         /**
          * Returns the texture-cache key for this render data combined with the
          * externally resolved base texture and modifier version, reusing the
-         * memoized {@link DynamicGunTextureCache.Key} when the guard matches
-         * (审查 O5).
+         * memoized {@link DynamicGunTextureCache.Key} when the guard matches.
          *
          * @param renderTexture   the resolved gun base texture
          * @param modifierVersion the gun's current modifier version
@@ -205,7 +204,7 @@ public final class PluginOverlayCompositor {
             });
 
     /**
-     * Canonical immutable plugin-id lists (review P41 companion): memoises the
+     * Canonical immutable plugin-id lists: memoises the
      * {@code List.copyOf} of a caller's plugin-id list per distinct content, so
      * repeated renders reuse ONE immutable list instead of re-copying it every
      * frame. The canonical list is what backs {@link RenderDataKey}, so a warm
@@ -234,7 +233,7 @@ public final class PluginOverlayCompositor {
     }
 
     /**
-     * Clears the render-data cache (审查修复: 缓存失效策略).
+     * Clears the render-data cache (缓存失效策略).
      *
      * <p>Called on logout (as before), on resource reload via
      * {@code GunItemRenderer.onResourceManagerReload} (F3+T / world join),
@@ -258,7 +257,7 @@ public final class PluginOverlayCompositor {
      * <p>Plugins whose definition is absent from the registry (e.g. on the
      * main menu) or that declare no {@code texture_overlay} are skipped. The
      * returned list is ordered so that compositing it front-to-back places
-     * higher layers and later installs on top, matching the design doc rule
+     * higher layers and later installs on top, following the rule
      * "同层级按安装顺序，后装覆盖先装".</p>
      *
      * @param installedPlugins the gun's ordered plugin list
@@ -309,7 +308,7 @@ public final class PluginOverlayCompositor {
      * <p>Plugins whose definition is absent from the registry (e.g. on the
      * main menu) are skipped and contribute neither overlays nor outlines.
      * The overlay list is ordered so that compositing it front-to-back places
-     * higher layers and later installs on top, matching the design doc rule
+     * higher layers and later installs on top, following the rule
      * "同层级按安装顺序，后装覆盖先装". {@code gunOutlines} keeps the
      * installation order (earlier installs first); sorting by width is the
      * compositor's responsibility
@@ -365,7 +364,7 @@ public final class PluginOverlayCompositor {
      * <p>Plugins whose definition is absent from the registry (e.g. on the
      * main menu) are skipped and contribute neither overlays nor outlines.
      * The overlay list is ordered so that compositing it front-to-back places
-     * higher layers and later installs on top, matching the design doc rule
+     * higher layers and later installs on top, following the rule
      * "同层级按安装顺序，后装覆盖先装". {@code gunOutlines} keeps the
      * installation order (earlier installs first); sorting by width is the
      * compositor's responsibility

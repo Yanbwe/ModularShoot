@@ -11,8 +11,8 @@ import org.yanbwe.modularshoot.registry.gun.ShootTextureMode;
  * Resolves which texture a gun should display at render time based on its
  * {@link ShootTextureMode} and the holding player's shoot state.
  *
- * <p>This is the single decision point that drives shoot-texture switching
- * (设计文档 §枪械纹理, line 1293-1298). It is a pure query against the
+ * <p>This is the single decision point that drives shoot-texture switching.
+ * It is a pure query against the
  * client-side {@link PlayerShootStateManager} state and the immutable
  * {@link GunDefinition}; it performs no rendering and mutates no state.</p>
  *
@@ -40,7 +40,7 @@ import org.yanbwe.modularshoot.registry.gun.ShootTextureMode;
  * the timer would hit zero between shots, causing the texture to flicker
  * back to base &mdash; contradicting the "hold while firing" intent. The
  * independent {@code isFiring} flag stays true for the entire trigger-press
- * duration (设计文档 line 1354-1357).</p>
+ * duration.</p>
  *
  * <p>This class is not instantiable.</p>
  *

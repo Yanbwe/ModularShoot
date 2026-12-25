@@ -11,7 +11,7 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.ResourceLocation;
 
 /**
- * Server-to-client batched bullet-hit packet (阶段 2 / 任务 2.4 命中广播聚合).
+ * Server-to-client batched bullet-hit packet.
  *
  * <p>Carries the set of {@link BulletHitS2CPacket}s that occurred during a
  * single server tick for a <em>single recipient player</em>. The server

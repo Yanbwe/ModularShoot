@@ -19,7 +19,7 @@ import org.yanbwe.modularshoot.ModularShoot;
 import org.yanbwe.modularshoot.config.ModularShootCommonConfig;
 import org.yanbwe.modularshoot.bullet.BulletManager;
 import org.yanbwe.modularshoot.bullet.BulletRecord;
-import org.yanbwe.modularshoot.bullet.BulletSnapshot;
+import org.yanbwe.modularshoot.api.BulletSnapshot;
 import org.yanbwe.modularshoot.bullet.ComposedBulletStyle;
 import org.yanbwe.modularshoot.network.ClientBulletSnapshot;
 import org.yanbwe.modularshoot.registry.gun.BulletStyle;
@@ -38,7 +38,7 @@ import net.neoforged.neoforge.event.tick.LevelTickEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
 
 /**
- * Server-side per-tick bullet broadcast service (设计文档 §同步策略).
+ * Server-side per-tick bullet broadcast service.
  *
  * <p>Listens to {@link LevelTickEvent.Post} — which fires <em>after</em>
  * {@code BulletTickHandler}'s {@code Pre} simulation — so bullet positions
@@ -52,7 +52,7 @@ import net.neoforged.neoforge.network.PacketDistributor;
  * service only runs on the authoritative server, matching the
  * NeoForge-recommended pattern for {@code LevelTickEvent} handlers.</p>
  *
- * <h2>Incremental sync (D-02, 设计文档 §同步策略 lines 2042-2043)</h2>
+ * <h2>Incremental sync</h2>
  * <p>The first packet for a bullet carries full information (id, position,
  * direction, visual style, size, shooter); subsequent update packets carry
  * only the id and the current position/direction. The service maintains
@@ -66,21 +66,21 @@ import net.neoforged.neoforge.network.PacketDistributor;
  *       1/128-block quantization cell, and the distance band allows an
  *       update this tick) →
  *       {@link BulletS2CPacket.DeltaBulletEntry}; sub-quantum / sub-pixel
- *       drift no longer produces a packet every tick (阶段 2 / 任务 2.2)</li>
+ *       drift no longer produces a packet every tick </li>
  *   <li>removed bullets (in client state but no longer active) →
  *       {@link BulletS2CPacket#removedBulletIds()}</li>
  * </ul>
  *
  * <h2>Force-full-sync (drift recovery)</h2>
  * <p>Every {@link #DEFAULT_FULL_SYNC_INTERVAL_TICKS} ticks (configurable via
- * {@code modularshoot-common.toml}, 审查 O7) the service sends a
+ * {@code modularshoot-common.toml}) the service sends a
  * {@link BulletS2CPacket#fullSync(List) force-full-sync packet} instead of a
  * delta packet. The client clears its render-object map and rebuilds from
  * the full entries, recovering from any dropped delta packets. This also
  * serves as the initial sync when a player first joins (no client state
  * exists yet).</p>
  *
- * <h2>Short-life bullet guarantee (D-03, 设计文档 §短寿命子弹保证 line 1276)</h2>
+ * <h2>Short-life bullet guarantee</h2>
  * <p>High-speed / short-range bullets (e.g. shotgun pellets at close range)
  * may be created and removed within the same Pre simulation step, before the
  * Post tick event ever fires. To guarantee such bullets still appear on the
@@ -93,7 +93,7 @@ import net.neoforged.neoforge.network.PacketDistributor;
  * the next tick's delta packet lists the id in {@code removedBulletIds} and
  * the client destroys it. The bullet thus appears for at least one frame.</p>
  *
- * <h2>Render-distance culling (D-04, 设计文档 §同步范围 line 1273)</h2>
+ * <h2>Render-distance culling</h2>
  * <p>The sync radius is derived from the player's chunk tracking view
  * ({@link ServerPlayer#getChunkTrackingView()}), which reflects the client's
  * configured render distance (clamped by the server view distance). Each
@@ -126,14 +126,14 @@ public final class BulletSyncService {
      * Default interval (in ticks) between forced full-sync packets, used to
      * recover from dropped delta packets and prevent client state drift. The
      * live value is read from
-     * {@link ModularShootCommonConfig#getFullSyncIntervalTicks()} (审查 O7).
+     * {@link ModularShootCommonConfig#getFullSyncIntervalTicks()}.
      * Default 100 ticks = 5 seconds.
      */
     static final long DEFAULT_FULL_SYNC_INTERVAL_TICKS = 100L;
 
     /**
      * Change detection and per-tick update frequency are delegated to the pure
-     * {@link BulletDeltaQuantizer} rules (阶段 2 / 任务 2.2): positions are
+     * {@link BulletDeltaQuantizer} rules: positions are
      * diffed on a fixed-point 1/128-block grid, so sub-quantum / sub-pixel
      * drift no longer spams a delta entry every tick; and bullets beyond the
      * close distance band are decimated to a lower maximum update frequency.
@@ -150,14 +150,14 @@ public final class BulletSyncService {
     /**
      * Per-player tick counter for the last forced full-sync. When
      * {@code currentTick - lastForceTick >= fullSyncIntervalTicks} (config,
-     * 审查 O7) a full-sync packet is sent instead of a delta packet.
+     *) a full-sync packet is sent instead of a delta packet.
      */
     private static final Map<ServerPlayer, Long> LAST_FORCE_FULL_SYNC_TICK =
             new ConcurrentHashMap<>();
 
     /**
      * Per-dimension list of bullets created this tick, for the short-life
-     * bullet guarantee (D-03). Populated by
+     * bullet guarantee. Populated by
      * {@link #markBulletCreated(Level, BulletRecord)} and drained at the end
      * of each Post tick. Weak keys allow unloaded dimensions to be
      * garbage-collected.
@@ -167,7 +167,7 @@ public final class BulletSyncService {
 
     /**
      * Server-wide content addresser for the flight-invariant bullet style
-     * payload (阶段 2 / 任务 2.3): assigns a stable wire id per style
+     * payload: assigns a stable wire id per style
      * fingerprint and caches the full {@link BulletStyleData} under that id so
      * each distinct style is transmitted in full at most once per client.
      */
@@ -216,11 +216,15 @@ public final class BulletSyncService {
             CLIENT_STATES.remove(player);
             LAST_FORCE_FULL_SYNC_TICK.remove(player);
             PLAYER_KNOWN_STYLE_IDS.remove(player);
+            // The departing player's in-flight bullets are evicted
+            // across every dimension so the per-owner budget accounting is
+            // reclaimed (their ON_REMOVE hooks fire with RemoveReason.MANUAL).
+            BulletManager.evictBulletsOwnedByEverywhere(player.getUUID());
         }
     }
 
     /**
-     * Clears a player's sync state on dimension change (审查修复: 维度切换
+     * Clears a player's sync state on dimension change (维度切换
      * 状态残留).
      *
      * <p>Bullet ids are per-dimension counters: after a dimension switch the
@@ -242,17 +246,17 @@ public final class BulletSyncService {
         }
     }
 
-    // --- Short-life bullet guarantee (D-03) -----------------------------
+    // --- Short-life bullet guarantee --------------------------------------
 
     /**
      * Marks a bullet as created this tick so that the tick-end sync includes
      * it in the {@code newBullets} bucket — even if the bullet is removed by
-     * collision before the Post tick event fires (设计文档 §短寿命子弹保证).
+     * collision before the Post tick event fires.
      *
      * <p>Called by {@code ShootingEngine} right after a bullet is registered.
      * The actual packet is sent at tick end from
-     * {@link #syncBulletsToPlayers(Level)}, aligning with the design doc's
-     * "创建 tick 末强制同步一次完整包" requirement.</p>
+     * {@link #syncBulletsToPlayers(Level)}; the creation tick always sends a
+     * complete style payload at tick end.</p>
      *
      * @param level  the level the bullet was created in
      * @param bullet the newly created bullet record
@@ -283,13 +287,13 @@ public final class BulletSyncService {
         // Per-tick style-payload cache: BulletStyleData is player-independent, so
         // one conversion per bullet is shared by every player; the per-player
         // style wire id + whether to attach the full payload is resolved per
-        // player from PLAYER_KNOWN_STYLE_IDS (阶段 2 / 任务 2.3).
+        // player from PLAYER_KNOWN_STYLE_IDS.
         Map<Integer, BulletStyleData> styleDataCache = new HashMap<>();
         for (ServerPlayer player : players) {
             // Spatial range query: only inspect bullets within this player's
             // sync radius instead of scanning every bullet in the dimension
-            // (eliminates the O(子弹数 × 玩家数) per-tick scan — 阶段 2 /
-            // 任务 2.1). The query uses the same Chebyshev horizontal metric as
+            // (eliminates the O(子弹数 × 玩家数) per-tick scan). The query uses
+            // the same Chebyshev horizontal metric as
             // the per-bullet culling checks below, so they remain consistent.
             double syncRadius = getSyncRadius(player);
             Collection<BulletRecord> visibleBullets =
@@ -350,7 +354,7 @@ public final class BulletSyncService {
      * client state to match.
      *
      * <p>Short-life bullets created this tick (including those already
-     * removed by collision) are included first so the D-03 guarantee holds
+     * removed by collision) are included first so the short-life guarantee holds
      * even when a force-full-sync happens to fall on the same tick.</p>
      *
      * @param player         the player to sync to
@@ -374,8 +378,8 @@ public final class BulletSyncService {
         List<BulletS2CPacket.FullBulletEntry> entries = new ArrayList<>();
         Set<Integer> seenIds = new HashSet<>();
         playerStates.clear();
-        // Force-full-sync always attaches the full style payload (审查修复:
-        // 丢包恢复). If the first full-style transmission for a style id was
+        // Force-full-sync always attaches the full style payload for loss
+        // recovery. If the first full-style transmission for a style id was
         // dropped, the same id could still be referenced by a style-less entry
         // while the client has no cached copy — so every full-sync re-sends the
         // full payload unconditionally, letting the client self-heal rather than
@@ -462,7 +466,7 @@ public final class BulletSyncService {
         List<Integer> removedBulletIds = new ArrayList<>();
 
         // 1. Short-life guarantee: this tick's creations get full entries
-        //    even if already removed by collision (D-03).
+        //    even if already removed by collision.
         collectCreatedThisTick(createdThisTick, player, syncRadius, serverLevel, currentTick,
                 newBullets, playerStates, createdIds, styleDataCache, false);
 
@@ -670,8 +674,8 @@ public final class BulletSyncService {
 
     /**
      * Returns whether the bullet's position or direction has changed on the
-     * fixed-point grid since the last sync, per {@link BulletDeltaQuantizer}
-     * (阶段 2 / 任务 2.2). Sub-quantum (sub-pixel) drift does not count as a
+     * fixed-point grid since the last sync, per {@link BulletDeltaQuantizer}.
+     * Sub-quantum (sub-pixel) drift does not count as a
      * change, so it stops spamming delta entries every tick.
      *
      * @param bullet     the current bullet state
@@ -693,7 +697,7 @@ public final class BulletSyncService {
 
     /**
      * Converts a bullet into a per-player {@link BulletS2CPacket.FullBulletEntry}
-     * with content-addressed visual style (阶段 2 / 任务 2.3).
+     * with content-addressed visual style.
      *
      * <p>The flight-invariant style payload ({@link BulletStyleData}) is built
      * at most once per bullet per tick into {@code styleDataCache}. The stable
@@ -701,7 +705,7 @@ public final class BulletSyncService {
      * is attached only when the receiving player does not yet know that style id
      * (tracked in {@link #PLAYER_KNOWN_STYLE_IDS}).</p>
      *
-     * <p><b>Re-transmission guarantee (审查修复).</b> When
+     * <p><b>Re-transmission guarantee.</b> When
      * {@code forceAttachStyle} is {@code true} (the force-full-sync path) the
      * full payload is attached <em>unconditionally</em>, regardless of the
      * player's known-set. Marking the player's known-set on send is only a
@@ -754,21 +758,20 @@ public final class BulletSyncService {
      * (texture / model / render mode / scale / tint / attach layers).
      * Player-independent and shared per tick via {@code styleDataCache}. The
      * per-bullet shooter and the stats/traits snapshot are deliberately
-     * excluded (审查 E5 / 审查修复): the shooter is carried inline by
+     * excluded: the shooter is carried inline by
      * {@link BulletS2CPacket.FullBulletEntry#shooterEntityId()} and the
      * snapshot by {@link BulletS2CPacket.FullBulletEntry#snapshot()}, so the
      * same visual style can be shared across different shooters and
      * stat-varying bullets via one wire id.
      *
-     * <p>As of the modifier-stacking redesign (设计规格 §2.1 / §4.3), the visual
+     * <p>As of the modifier-stacking redesign, the visual
      * style is <em>cached</em> on the {@link BulletRecord} by whichever
      * bullet-creation call site invoked {@link
      * org.yanbwe.modularshoot.bullet.VisualCompositionService#compose}. This
      * method does <b>not</b> re-resolve the visual style from the gun registry —
      * it re-reads the same frozen value. In-flight appearance mutations (e.g.
      * {@code onVisualTick} hooks) operate on the client-side
-     * {@code BulletRenderObject} directly and never re-flow through this method
-     * (spec §7.2).</p>
+     * {@code BulletRenderObject} directly and never re-flow through this method.</p>
      *
      * @param bullet the bullet record to convert
      * @param level  the server level (only for entity-id lookups now)
@@ -783,7 +786,7 @@ public final class BulletSyncService {
         @Nullable ResourceLocation baseModel =
                 baseMode == BulletStyle.RenderMode.THREE_D ? composed.base().model().orElse(null) : null;
         // composedTint: collapse the white identity tint to a null wire sentinel
-        // (spec §4.3 — saves 4 floats per default-styled bullet on the wire).
+        
         @Nullable Vector4f composedTint = isWhite(composed.composedTint()) ? null : composed.composedTint();
         return new BulletStyleData(
                 baseTexture, baseModel, baseMode.getSerializedName(),
@@ -818,9 +821,9 @@ public final class BulletSyncService {
     /**
      * Builds a {@link ClientBulletSnapshot} — the client-side projection of
      * the bullet's frozen stats/traits — from the server-side
-     * {@link BulletSnapshot} (设计文档 §特性视觉钩子, line 1298).
+     * {@link BulletSnapshot}.
      *
-     * <p><b>Shooter is excluded (审查修复).</b> The shooter is a per-bullet
+     * <p><b>Shooter is excluded.</b> The shooter is a per-bullet
      * dynamic identity carried inline by
      * {@link BulletS2CPacket.FullBulletEntry#shooterEntityId()}, not part of
      * the content-addressed flight-invariant style payload. It is therefore
@@ -904,13 +907,13 @@ public final class BulletSyncService {
         return NO_SHOOTER;
     }
 
-    // --- Render distance (D-04) -----------------------------------------
+    // --- Render distance -------------------------------------------------
 
     /**
      * Returns the per-player sync radius in blocks, derived from the
      * player's chunk tracking view — which reflects the client's configured
-     * render distance clamped by the server view distance
-     * (设计文档 §同步范围 line 1273). Each chunk is 16 blocks wide.
+     * render distance clamped by the server view distance.
+     * Each chunk is 16 blocks wide.
      *
      * <p>Falls back to the server's view distance when the tracking view is
      * not a {@link ChunkTrackingView.Positioned} (e.g. during dimension
@@ -935,7 +938,7 @@ public final class BulletSyncService {
      * Last-synced position/direction for a single bullet id, plus the server
      * tick the last delta was actually sent, used to compute the
      * new/updated/removed diff each tick. The position/direction keep full
-     * server precision as the comparison base (阶段 2 / 任务 2.2); the
+     * server precision as the comparison base; the
      * {@link BulletDeltaQuantizer} decides whether the quantized grid changed
      * and whether the distance band allows this tick's update.
      *

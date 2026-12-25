@@ -7,7 +7,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 
 /**
- * Shared utility methods for all tooltip builders (设计文档 §系统九).
+ * Shared utility methods for all tooltip builders.
  *
  * <p>Centralises three cross-cutting concerns used by every bar builder:
  * <ul>
@@ -15,14 +15,12 @@ import net.minecraft.network.chat.MutableComponent;
  *       with a white fallback on parse failure so a malformed colour never
  *       crashes the tooltip.</li>
  *   <li><b>Localised text resolution</b> — display strings that may use the
- *       {@code lang:} translation-key prefix (设计文档 §本地化, lines
- *       1616-1643). Strings starting with {@code "lang:"} are treated as
+ *       {@code lang:} translation-key prefix. Strings starting with {@code "lang:"} are treated as
  *       translation keys; all others are literal text.</li>
  *   <li><b>Numeric formatting</b> — trims trailing zeros via
  *       {@code #.##} so {@code 2.0} renders as {@code "2"} and {@code 0.5}
- *       renders as {@code "0.5"} (设计文档 §属性栏: 数值使用灰色).</li>
+ *       renders as {@code "0.5"}.</li>
  * </ul>
- * </p>
  *
  * <p>The class is not instantiable; all methods are static.</p>
  *
@@ -40,7 +38,7 @@ public final class TooltipUtils {
      * be reached from multiple threads (render thread vs. main thread during
      * cache misses). The shared instance is therefore replaced with a
      * per-thread {@link ThreadLocal} so concurrent use never races on the
-     * formatter's internal mutable state (阶段 7 / 任务 7.1).</p>
+     * formatter's internal mutable state.</p>
      */
     private static final ThreadLocal<DecimalFormat> VALUE_FORMAT =
             ThreadLocal.withInitial(() -> new DecimalFormat(
@@ -70,7 +68,7 @@ public final class TooltipUtils {
 
     /**
      * Resolves a display text that may use the {@code lang:} translation-key
-     * prefix (设计文档 §本地化, lines 1616-1643).
+     * prefix.
      *
      * <p>Strings starting with {@code "lang:"} are treated as translation
      * keys: the prefix is stripped and the remainder is passed to

@@ -25,7 +25,9 @@ import org.yanbwe.modularshoot.degradation.AttributeBindsDegradationHandler;
 import org.yanbwe.modularshoot.degradation.PluginDegradationHandler;
 import org.yanbwe.modularshoot.plugin.PluginDefinition;
 import org.yanbwe.modularshoot.plugin.PluginModifier;
+import org.yanbwe.modularshoot.datapack.PluginModifierMerger;
 import org.yanbwe.modularshoot.plugin.PluginRegistry;
+import org.yanbwe.modularshoot.registry.DefinitionGeneration;
 import org.yanbwe.modularshoot.registry.ModularShootRegistries;
 import org.yanbwe.modularshoot.registry.RegistryKeyedCache;
 import org.yanbwe.modularshoot.registry.attribute.AttributeMeta;
@@ -46,7 +48,7 @@ import org.yanbwe.modularshoot.util.GunRecognition;
  * {@link DataComponents#ATTRIBUTE_MODIFIERS} component. Vanilla's
  * {@code LivingEntity.detectEquipmentUpdates} then mounts these modifiers onto
  * any player holding the gun in the main hand, so the framework never manages
- * player-side modifiers itself (设计文档 §系统五).
+ * player-side modifiers itself.
  *
  * <p>When a gun definition declares {@link AttributeMount#PLAYER}, the
  * framework does <em>not</em> manage the item-side
@@ -63,8 +65,7 @@ import org.yanbwe.modularshoot.util.GunRecognition;
  * datapack can therefore rebind a logical attribute to <em>any</em>
  * registered vanilla attribute (e.g. {@code modularshoot:hit_damage} →
  * {@code minecraft:attack_damage}) without code changes; entries whose
- * {@code binds} target is not registered are skipped (降级契约, 设计文档
- * §属性元数据 binds 失效降级). Iterating the registry itself also means a
+ * {@code binds} target is not registered are skipped (降级契约). Iterating the registry itself also means a
  * datapack-added {@code attribute_meta} entry automatically makes the gun
  * {@code stats} key of that logical attribute supported &mdash; no preset
  * list to update.
@@ -79,22 +80,20 @@ import org.yanbwe.modularshoot.util.GunRecognition;
  *       the plugin's {@link PluginModifier.Operation} to the corresponding
  *       vanilla {@link AttributeModifier.Operation}. Every modifier from one
  *       plugin instance shares a single id derived stably from the plugin's
- *       {@code pluginId} plus its install-order occurrence index (设计文档
- *       §修饰符 ID 稳定性) — a <em>cross-instance stable</em> id, not the
+ *       {@code pluginId} plus its install-order occurrence index — a <em>cross-instance stable</em> id, not the
  *       per-gun {@code instanceUuid}, so identical plugin configurations on
  *       different guns share one cached result. Because all modifiers
- *       from one instance share a single id, vanilla's
- *       {@code AttributeInstance.addModifier} would throw if two modifiers
- *       targeted the same attribute; {@link #addPluginModifiers} therefore
- *       deduplicates by attribute, keeping only the first modifier per
- *       attribute per instance.</li>
+ *       from one instance share a single id, declarations colliding on the
+ *       same normalized attribute are merged by
+ *       {@link PluginModifierMerger}; the later declaration wins and
+ *       different modifier ids on the same attribute are all retained.</li>
  * </ul>
  *
  * <p>The combined set is written with {@code slot = MAINHAND} and
  * {@code showInTooltip = false}; the framework renders its own tooltip.
  * Stacking order (ADD_VALUE &rarr; ADD_MULTIPLIED_BASE &rarr;
  * ADD_MULTIPLIED_TOTAL) is executed by the vanilla attribute system, so the
- * framework only needs to write the modifiers (设计文档 §修饰符叠加规则).
+ * framework only needs to write the modifiers.
  *
  * <p>Every gun base modifier shares the stable id {@code modularshoot:gun_base}
  * so vanilla can correctly match and replace them on refresh. Different
@@ -103,19 +102,19 @@ import org.yanbwe.modularshoot.util.GunRecognition;
  * modifiers use the stable id derived from the plugin's {@code pluginId} plus
  * its occurrence index (not the per-gun {@code instanceUuid}), so identical
  * plugin configurations on different gun copies share the same modifier ids
- * and thus the same cached component (设计文档 §修饰符 ID 稳定性). When a
- * plugin definition declares multiple modifiers targeting the same attribute,
- * only the first is mounted; see {@link #addPluginModifiers} for the
- * deduplication rationale.
+ * and thus the same cached component. Duplicate
+ * declarations sharing an attribute and id are merged by
+ * {@link PluginModifierMerger} with later-write precedence; see
+ * {@link #addPluginModifiers} for the merge rationale.
  */
 public final class AttributeModifierService {
 
-    /** Stable modifier id for gun base values (设计文档 §修饰符 ID 稳定性). */
+    /** Stable modifier id for gun base values. */
     public static final ResourceLocation GUN_BASE_MODIFIER_ID =
             ResourceLocation.parse("modularshoot:gun_base");
 
     /**
-     * Immutable cache key for one computed modifier set (阶段 5 / 任务 5.2).
+     * Immutable cache key for one computed modifier set.
      *
      * <p>The result of {@link #computeAllModifiers} depends only on (a) the
      * {@link GunDefinition} actually passed in (its {@code stats} directly
@@ -144,18 +143,23 @@ public final class AttributeModifierService {
      *                        (duplicates preserved); the result depends on
      *                        which plugin definitions are present and in what
      *                        order they are mounted
+     * @param definitionGeneration the resolver generation at computation time;
+     *                        Java API registration/unregistration and provider
+     *                        refresh change the winning plugin definition
+     *                        without touching the datapack registry instance,
+     *                        so the generation is part of the key
      */
     private record ModifierCacheKey(
             Registry<AttributeMeta> metaRegistry,
             GunDefinition gunDef,
             ResourceLocation gunId,
             int modifierVersion,
-            List<ResourceLocation> pluginIds) {
+            List<ResourceLocation> pluginIds,
+            long definitionGeneration) {
     }
 
     /**
-     * Weak-keyed cache of computed {@code ATTRIBUTE_MODIFIERS} (阶段 5 /
-     * 任务 5.2, reload 在线玩家刷新缓存).
+     * Weak-keyed cache of computed {@code ATTRIBUTE_MODIFIERS}.
      *
      * <p>Reuses the {@link RegistryKeyedCache} pattern already used by
      * {@link org.yanbwe.modularshoot.plugin.TraitMergeService} and
@@ -174,6 +178,17 @@ public final class AttributeModifierService {
      */
     private static final RegistryKeyedCache<ModifierCacheKey, ItemAttributeModifiers> MODIFIER_CACHE =
             new RegistryKeyedCache<>();
+
+    /**
+     * Returns cumulative hit/miss statistics of the derived attribute-modifier
+     * cache. A hit reuses an entry for the same registry token and key
+     * (including the definition generation); a miss recomputes it.
+     *
+     * @return an immutable hit/miss snapshot
+     */
+    public static RegistryKeyedCache.Stats modifierCacheStats() {
+        return MODIFIER_CACHE.stats();
+    }
 
     private AttributeModifierService() {
     }
@@ -199,7 +214,7 @@ public final class AttributeModifierService {
      * {@link EquipmentSlotGroup#MAINHAND} with {@code showInTooltip = false}
      * (the framework renders its own tooltip, 屏蔽原版属性修饰符提示行).
      *
-     * <p>This method is retained for backward compatibility with M1 callers
+     * <p>This method is retained for backward compatibility with callers
      * that create a gun with an empty plugin list. Use
      * {@link #computeAllModifiers} when installed plugins must also be merged.
      *
@@ -251,7 +266,8 @@ public final class AttributeModifierService {
                 gunDef,
                 gunData.gunId(),
                 gunData.modifierVersion(),
-                gunData.installedPlugins().stream().map(PluginInstance::pluginId).toList());
+                gunData.installedPlugins().stream().map(PluginInstance::pluginId).toList(),
+                DefinitionGeneration.current());
         return MODIFIER_CACHE.computeIfAbsent(
                 pluginsRegistry,
                 key,
@@ -278,7 +294,7 @@ public final class AttributeModifierService {
      * <p>Used at gun creation time, when the plugin list is empty, and by any
      * caller that only needs base values. After plugins are installed or
      * removed, use {@link #refreshModifiers} instead, which merges plugin
-     * modifiers via {@link #computeAllModifiers} (设计文档 §组件刷新时机).
+     * modifiers via {@link #computeAllModifiers}.
      *
      * <p>When the gun definition declares
      * {@link AttributeMount#PLAYER}, the item's
@@ -309,8 +325,7 @@ public final class AttributeModifierService {
      * plus every installed plugin's modifiers) via
      * {@link #computeAllModifiers}. The component is overwritten with
      * {@link ItemStack#set}, which clears all old modifiers before writing the
-     * new ones, so stale entries from removed plugins never linger
-     * (设计文档 §修饰符 ID 稳定性).
+     * new ones, so stale entries from removed plugins never linger.
      *
      * <p>When the gun definition declares {@link AttributeMount#PLAYER}, the
      * item's {@link DataComponents#ATTRIBUTE_MODIFIERS} component is set to
@@ -349,13 +364,13 @@ public final class AttributeModifierService {
      * in a player's main inventory ({@code inventory}) and offhand slot,
      * silently skipping non-gun stacks.
      *
-     * <p>This is the <em>single shared</em> inventory-refresh implementation
-     * (阶段 5 / 任务 5.2, 合并刷新路径): both the {@code /reload} online-player
+     * <p>This is the <em>single shared</em> inventory-refresh implementation:
+     * both the {@code /reload} online-player
      * refresh ({@code ReloadBehaviorHandler}) and the player-login lazy
      * refresh ({@code GunSyncService}) delegate here, so the two paths behave
      * identically rather than maintaining two copies of the scan. The 36-slot
      * main inventory and the offhand slot are scanned; armor slots are skipped
-     * since a gun cannot be equipped there (设计文档 §惰性刷新路径 K2).</p>
+     * since a gun cannot be equipped there.</p>
      *
      * @param inventory       the player's main inventory slots
      *                        ({@code ServerPlayer#getInventory().items}); may
@@ -379,8 +394,7 @@ public final class AttributeModifierService {
      * when refreshed and {@code 0} when it is not a gun.
      */
     private static int refreshIfGun(ItemStack stack, RegistryAccess registryAccess) {
-        // 枪械判定统一走 GunRecognition.isGun（内部工具类），不再经由
-        // ModularShootAPI.isGun 公共 API。
+        // 枪械判定统一走内部工具 GunRecognition，不经过公共 API 门面。
         if (GunRecognition.isGun(stack, registryAccess)) {
             refreshModifiers(stack, registryAccess);
             return 1;
@@ -430,7 +444,7 @@ public final class AttributeModifierService {
      * (注册表缺失 → 无基础修饰符). Entries whose {@code binds} target is not
      * registered in {@link BuiltInRegistries#ATTRIBUTE} are silently skipped
      * &mdash; no modifier is mounted and no exception is thrown. This covers
-     * the binds-degradation contract (设计文档 §属性元数据 binds 失效降级):
+     * the binds-degradation contract:
      * when a third-party attribute body is uninstalled, its metadata entry
      * remains but the modifier is not mounted. The check is delegated to
      * {@link AttributeBindsDegradationHandler#isAttributeRegistered} so the
@@ -473,8 +487,8 @@ public final class AttributeModifierService {
      * {@code modularshoot:plugins} registry, and appends one
      * {@link AttributeModifier} per declared {@link PluginModifier}. All
      * modifiers from one plugin instance share a single id derived stably from
-     * the plugin's {@code pluginId} and its install-order occurrence index
-     * (设计文档 §修饰符 ID 稳定性). This id is <em>cross-instance
+     * the plugin's {@code pluginId} and its install-order occurrence index.
+     * This id is <em>cross-instance
      * shareable</em>: two guns carrying the same ordered plugin list produce
      * identical modifier ids, which is what lets
      * {@link #computeAllModifiers}' cache be shared across players and gun
@@ -485,17 +499,14 @@ public final class AttributeModifierService {
      * Plugins whose definition is missing and modifiers whose target attribute
      * is not registered are silently skipped.</p>
      *
-     * <p><strong>Duplicate-attribute guard (W3 fix).</strong> Because all
-     * modifiers from one plugin instance share a single id, vanilla's
-     * {@code AttributeInstance.addModifier} would throw
-     * {@code IllegalArgumentException} if two modifiers targeted the same
-     * attribute. This method tracks the attributes already seen for each
-     * plugin instance and skips subsequent modifiers targeting a duplicate
-     * attribute, logging a {@code WARN} so the issue is traceable. The
-     * {@code PluginDatapackLoader} also emits a load-time warning for the
-     * same condition, but the runtime guard is required because the
-     * registry is frozen by the time that warning is emitted and cannot
-     * remove the duplicate entries.</p>
+     * <p><strong>Modifier merge.</strong> All modifiers from one plugin
+     * instance share a single stable runtime modifier id, so declarations
+     * that target the same normalized attribute with that id collide on
+     * vanilla's {@code (attribute, id)} key. The merge delegates to
+     * {@link PluginModifierMerger}, the same helper used by
+     * {@code PluginDatapackLoader}: the later declaration wins. Different
+     * modifier ids (other plugin instances or other plugins) never collide,
+     * so multiple modifiers on the same attribute are all mounted.</p>
      *
      * <p>The binds-degradation contract is enforced by
      * {@link #resolveAttributeHolder}, which calls
@@ -504,8 +515,7 @@ public final class AttributeModifierService {
      * equivalent to the check in
      * {@link AttributeBindsDegradationHandler#isAttributeRegistered} &mdash;
      * both consult the same vanilla registry &mdash; so plugin modifiers
-     * targeting a binds-failed attribute are not mounted (设计文档 §属性元数据
-     * binds 失效降级).</p>
+     * targeting a binds-failed attribute are not mounted.</p>
      *
      * @param builder        the builder to append entries to
      * @param gunData        the per-gun data carrying the installed plugin list
@@ -534,19 +544,18 @@ public final class AttributeModifierService {
 
     /**
      * Adds the attribute modifiers declared by a single installed plugin
-     * instance to a builder, skipping duplicate attribute targets.
+     * instance to a builder after merging duplicate declarations.
      *
      * <p>Extracted from {@link #addPluginModifiers} so the per-instance loop
      * body stays under 50 lines. All modifiers from this instance share one
      * id derived stably from {@code instance.pluginId()} and its
      * {@code occurrenceIndex} in the installed list — a cross-instance stable
      * id (not the per-gun {@code instanceUuid}), so identical plugin
-     * configurations across guns share the same cached modifiers. When the
-     * plugin definition declares multiple modifiers targeting the same
-     * attribute, only the first is mounted; subsequent duplicates are skipped
-     * with a {@code WARN} log to prevent vanilla's
-     * {@code AttributeInstance.addModifier} from throwing
-     * {@code IllegalArgumentException} (W3 fix).</p>
+     * configurations across guns share the same cached modifiers. Duplicate
+     * declarations sharing the same {@code (normalized attribute, id)} are
+     * merged by {@link PluginModifierMerger}: the later declaration wins and
+     * each superseded earlier declaration is logged. Distinct modifier ids on
+     * the same attribute are all retained.</p>
      *
      * @param builder         the builder to append entries to
      * @param instance        the installed plugin instance
@@ -560,16 +569,17 @@ public final class AttributeModifierService {
             int occurrenceIndex,
             PluginDefinition pluginDef) {
         ResourceLocation modifierId = pluginModifierId(instance.pluginId(), occurrenceIndex);
-        Set<String> seenAttributes = new HashSet<>();
-        for (PluginModifier mod : pluginDef.modifiers()) {
-            if (!seenAttributes.add(mod.attribute())) {
-                ModularShoot.LOGGER.warn(
-                        "Plugin '{}' on gun instance {}: duplicate modifier for attribute '{}' "
-                                + "skipped (only the first modifier per attribute takes effect).",
-                        instance.pluginId(), instance.instanceUuid(), mod.attribute());
-                continue;
-            }
-            resolveAttributeHolder(mod.attribute()).ifPresent(holder -> {
+        PluginModifierMerger.Result merged =
+                PluginModifierMerger.mergeForInstance(modifierId, pluginDef.modifiers());
+        for (PluginModifierMerger.Keyed superseded : merged.superseded()) {
+            ModularShoot.LOGGER.warn(
+                    "Plugin '{}' on gun instance {}: modifier for attribute '{}' with id '{}' "
+                            + "is superseded by a later declaration with the same attribute and id.",
+                    instance.pluginId(), instance.instanceUuid(), superseded.attribute(), modifierId);
+        }
+        for (PluginModifierMerger.Keyed entry : merged.effective()) {
+            PluginModifier mod = entry.modifier();
+            resolveAttributeHolder(entry.attribute()).ifPresent(holder -> {
                 AttributeModifier modifier = new AttributeModifier(
                         modifierId, mod.value(), mapOperation(mod.operation()));
                 builder.add(holder, modifier, EquipmentSlotGroup.MAINHAND);
@@ -579,7 +589,7 @@ public final class AttributeModifierService {
 
     /**
      * Maps a {@link PluginModifier.Operation} to the corresponding vanilla
-     * {@link AttributeModifier.Operation} (设计文档 §属性修饰符格式).
+     * {@link AttributeModifier.Operation}.
      *
      * @param op the plugin-side operation enum
      * @return the vanilla attribute modifier operation
@@ -593,23 +603,20 @@ public final class AttributeModifierService {
     }
 
     /**
-     * Resolves an attribute name string to its registered
+     * Resolves a decoded attribute id to its registered
      * {@link Holder<Attribute>} in the vanilla {@code ATTRIBUTE} registry.
      *
-     * <p>Names without a namespace (e.g. {@code "fire_rate"}) default to the
-     * {@code modularshoot} namespace; names with a namespace (e.g.
-     * {@code "examplemod:custom_attr"}) are parsed verbatim. This allows
-     * plugins to target both framework attributes and third-party attributes.
+     * <p>{@link PluginModifier#attribute()} is a {@link ResourceLocation}
+     * already resolved by the codec (bare keys received the
+     * {@code modularshoot} namespace, explicit namespaces were preserved).
+     * The id is used verbatim; no namespace is ever added at runtime.</p>
      *
-     * @param attribute the attribute name, with or without namespace
+     * @param attribute the resolved attribute id
      * @return the registered attribute holder, or empty when no attribute is
      *         registered under that id
      */
-    private static Optional<Holder.Reference<Attribute>> resolveAttributeHolder(String attribute) {
-        ResourceLocation attrId = attribute.contains(":")
-                ? ResourceLocation.parse(attribute)
-                : ResourceLocation.fromNamespaceAndPath(ModularShoot.MODID, attribute);
-        return BuiltInRegistries.ATTRIBUTE.getHolder(attrId);
+    private static Optional<Holder.Reference<Attribute>> resolveAttributeHolder(ResourceLocation attribute) {
+        return BuiltInRegistries.ATTRIBUTE.getHolder(attribute);
     }
 
     /**
@@ -627,13 +634,11 @@ public final class AttributeModifierService {
      * plugin on one gun distinct: they occupy different positions and thus get
      * different ids, so their modifiers never collide on the same attribute.
      * Vanilla keys modifier identity by the (attribute, id) pair, so all
-     * modifiers from one plugin instance can share this single id as long as
-     * they target distinct attributes (设计文档 §修饰符 ID 稳定性). When a
-     * plugin definition declares two modifiers targeting the same attribute,
-     * the runtime deduplication guard in
-     * {@link #addSinglePluginModifiers} ensures only the first is mounted,
-     * preventing vanilla's {@code AttributeInstance.addModifier} from throwing
-     * {@code IllegalArgumentException}.
+     * modifiers from one plugin instance share this single id. Declarations
+     * that collide on the same normalized attribute are merged by
+     * {@link PluginModifierMerger} in {@link #addSinglePluginModifiers}: the
+     * later declaration wins. Another plugin instance has a different id and
+     * is therefore never merged with this instance.
      *
      * <p><strong>Unambiguous encoding (5.2 加固).</strong> The id is encoded
      * with <em>length prefixes</em> so that distinct

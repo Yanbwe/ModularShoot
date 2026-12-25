@@ -10,8 +10,7 @@ import net.minecraft.world.item.ItemStack;
 import org.joml.Vector4f;
 
 /**
- * Client-side registry of per-plugin dynamic gun-outline tint providers
- * (设计文档 §动态描边).
+ * Client-side registry of per-plugin dynamic gun-outline tint providers.
  *
  * <p>Gun outlines are normally baked into the composited texture with their
  * static {@code gun_outline} colour. Integration mods that want a
@@ -27,7 +26,7 @@ import org.joml.Vector4f;
  * is a {@link ConcurrentHashMap}, so registration is safely published to the
  * render thread that reads it. The registration-time texture cache
  * invalidation is deferred to the render thread when necessary because
- * GPU-texture release must not run on the mod-init thread (审查 R7).
+ * GPU-texture release must not run on the mod-init thread.
  * {@link #resolve} is called on the render thread for every gun draw; it
  * returns the first provider whose plugin id appears in the gun's
  * installed-plugin list (install order).</p>
@@ -44,7 +43,7 @@ public final class DynamicOutlineTintRegistry {
 
     /**
      * Number of times {@link #register} has invalidated the dynamic gun
-     * texture cache (阶段 7 / 任务 7.1).
+     * texture cache.
      *
      * <p>Package-private test seam: the real {@link DynamicGunTextureCache}
      * {@code clear()} needs a live client (GPU textures), so unit tests observe
@@ -109,11 +108,11 @@ public final class DynamicOutlineTintRegistry {
         PROVIDERS.put(pluginId, provider);
         // Registering a provider changes whether the outline mask should be
         // built for any cached gun carrying that plugin's outline
-        // (DynamicGunTextureCache gates the mask on provider presence, 阶段 4 /
-        // 任务 4.3). Invalidate the texture cache so already-composited entries
-        // lacking a mask get rebuilt with one (阶段 7 / 任务 7.1). The
+        // (DynamicGunTextureCache gates the mask on provider presence).
+        // Invalidate the texture cache so already-composited entries
+        // lacking a mask get rebuilt with one. The
         // thread-safe entry point defers the GPU-texture release to the
-        // render thread when register runs on the mod-init thread (审查 R7).
+        // render thread when register runs on the mod-init thread.
         DynamicGunTextureCache.getInstance().invalidateFromAnyThread();
         // Test-observable side-effect counter (package-private seam).
         textureCacheClearCount++;
@@ -158,7 +157,7 @@ public final class DynamicOutlineTintRegistry {
      * whether a white outline mask should be built and uploaded at all: the
      * mask exists only to be multiplied by a dynamic per-frame tint, so
      * without a provider for any of the gun's outline-carrying plugins the
-     * mask texture is pure waste (审查优化: 描边 mask 懒生成).</p>
+     * mask texture is pure waste (描边 mask 懒生成).</p>
      *
      * <p>Package-private: consumed by the texture cache and unit tests.</p>
      *

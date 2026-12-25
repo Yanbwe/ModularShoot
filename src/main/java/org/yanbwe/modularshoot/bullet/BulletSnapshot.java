@@ -19,46 +19,52 @@ import org.yanbwe.modularshoot.state.StateValueCodecs;
 import org.yanbwe.modularshoot.state.StateWarnLogger;
 
 /**
- * Runtime-mutable snapshot of a bullet's state, frozen at firing time.
+ * Runtime-owned per-pellet snapshot implementation.
  *
- * <p>Captures the final attribute values, activated boolean traits, damage
- * type and shooter identity at the moment the bullet is created. The
- * {@code stats}, {@code traits} and {@code damageType} fields are
- * intentionally mutable so that trait runtime hooks ({@code onTick},
- * {@code onHit}, etc.) can modify them in-flight (设计文档 §子弹快照).</p>
+ * <p>Writable while a pellet is assembled: the variant pass and
+ * {@link org.yanbwe.modularshoot.shooting.ShootEffect} callbacks modify the
+ * pellet's copy through the public
+ * {@link org.yanbwe.modularshoot.api.MutableBulletSnapshot} contract. When the
+ * pellet is registered, {@link BulletRecord} owns an isolated defensive copy
+ * and exposes it only through the read-only
+ * {@link org.yanbwe.modularshoot.api.BulletSnapshot} interface. Trait callbacks
+ * and other API callers therefore cannot mutate the live bullet. The visual
+ * variant style override remains engine-internal and is not part of the public
+ * writable view.</p>
  *
  * <p>The shooter, gun id and gun instance uuid are read-only and set only at
  * construction. For independent firing via
- * {@link BulletManager#fireBullet}, {@code gunId} and {@code gunInstanceUuid}
+ * {@link BulletFactory}, {@code gunId} and {@code gunInstanceUuid}
  * are always {@code null}; {@code shooter} depends on the caller-supplied
- * uuid (设计文档 §独立发射的快照字段约定).</p>
+ * uuid.</p>
  *
- * <p><b>Per-bullet {@code state} (设计文档 §三层归属 / §持久化与同步):</b>
+ * <p><b>Per-bullet {@code state}:</b>
  * the {@code state} map is per-bullet <em>working memory</em>, distinct from
  * {@code stats}/{@code traits}. It does <em>not</em> participate in the
  * initial attribute-snapshot freezing flow — {@code stats} and
  * {@code traits} are "parameters frozen at firing time", while
  * {@code state} is "working variables that may evolve freely over the
- * bullet's lifetime". Hooks may read/write it via
- * {@link #getState} / {@link #setState} in any callback
- * ({@code onTick}, {@code onHit}, etc.). Bullets are never persisted, so
+ * bullet's lifetime". Internal runtime code may read/write it via
+ * {@link #getState} / {@link #setState}; shoot effects may seed it through
+ * {@link org.yanbwe.modularshoot.api.MutableBulletSnapshot} during assembly,
+ * while later API callbacks receive only the read-only view. Bullets are never persisted, so
  * {@code state} is never saved to disk.</p>
  *
  * <p><b>Server-only working memory:</b> the {@code state} map is visible
  * <em>only on the server</em> and is deliberately <em>not</em> carried to
  * clients — client-side visual hooks receive the
  * {@code ClientBulletSnapshot} projection, which omits server-only fields
- * such as the per-bullet working-memory state map (设计文档 §子弹快照).
+ * such as the per-bullet working-memory state map.
  * Hooks that need a value to be observable on the client should write it
  * into {@code stats}/{@code traits} (whose values are synced via
  * {@code BulletS2CPacket}), or track it in the hook's own client-side state
  * surfaced through {@code onVisualTick}.</p>
  */
-public final class BulletSnapshot {
+public final class BulletSnapshot implements org.yanbwe.modularshoot.api.MutableBulletSnapshot {
 
     private final Map<ResourceLocation, Double> stats;
     private final Map<ResourceLocation, Boolean> traits;
-    /** 构造时缓存一次的只读视图（审查优化 P10：getter 不再每次分配包装）。 */
+    /** 构造时缓存一次的只读视图(getter 不再每次分配包装)。 */
     private final Map<ResourceLocation, Double> statsView;
     private final Map<ResourceLocation, Boolean> traitsView;
     private Holder<DamageType> damageType;
@@ -67,9 +73,8 @@ public final class BulletSnapshot {
     private final UUID gunInstanceUuid;
     /**
      * Per-bullet working-memory map (state id → value). Mutable over the
-     * bullet's lifetime; hooks modify it via {@link #setState}. Not part of
-     * the attribute-snapshot freezing flow and never persisted (设计文档
-     * §三层归属 per-bullet).
+     * bullet's lifetime; runtime code modifies it via {@link #setState}. Not part of
+     * the attribute-snapshot freezing flow and never persisted.
      */
     private final Map<ResourceLocation, Object> state;
     /**
@@ -110,9 +115,10 @@ public final class BulletSnapshot {
      *
      * <p>Used by {@code BulletSyncService} to build the client-side
      * {@code ClientBulletSnapshot} projection for visual-tick hooks. The
-     * returned map is a live unmodifiable view of the internal map; mutations
-     * made by server-side hooks via {@link #setStat} are visible to subsequent
-     * readers.</p>
+     * returned map is an unmodifiable view of this runtime-owned map.
+     * Writes go through the controlled mutators of the writable pellet view
+     * during assembly; callers holding only the read-only API type cannot
+     * mutate the map.</p>
      *
      * @return an unmodifiable view of the stats map
      */
@@ -125,9 +131,10 @@ public final class BulletSnapshot {
      *
      * <p>Used by {@code BulletSyncService} to build the client-side
      * {@code ClientBulletSnapshot} projection for visual-tick hooks. The
-     * returned map is a live unmodifiable view of the internal map; mutations
-     * made by server-side hooks via {@link #setTrait} are visible to subsequent
-     * readers.</p>
+     * returned map is an unmodifiable view of this runtime-owned map.
+     * Writes go through the controlled mutators of the writable pellet view
+     * during assembly; callers holding only the read-only API type cannot
+     * mutate the map.</p>
      *
      * @return an unmodifiable view of the traits map
      */
@@ -146,7 +153,7 @@ public final class BulletSnapshot {
     }
 
     /**
-     * 将指定属性的值乘以 factor（机制三效果贡献者的倍率乘算）。
+     * 将指定属性的值乘以 factor（供效果贡献者进行倍率乘算）。
      */
     public void multiplyStat(ResourceLocation id, double factor) {
         stats.put(id, getStat(id) * factor);
@@ -167,7 +174,7 @@ public final class BulletSnapshot {
         return damageType;
     }
 
-    /** Replaces the damage type holder (callable by trait hooks in-flight). */
+    /** Replaces the damage type holder on this runtime-owned snapshot. */
     public void setDamageType(Holder<DamageType> damageType) {
         this.damageType = damageType;
     }
@@ -185,7 +192,7 @@ public final class BulletSnapshot {
 
     /**
      * Returns the per-bullet state value for the given state id, with
-     * registry validation (设计文档 §状态存储系统 per-bullet, §错误处理).
+     * registry validation.
      *
      * <p>Validation flow (no exceptions thrown — graceful degradation only):
      * <ol>
@@ -237,7 +244,7 @@ public final class BulletSnapshot {
 
     /**
      * Sets or overwrites the per-bullet state value, with registry
-     * validation (设计文档 §状态存储系统 per-bullet, §错误处理).
+     * validation.
      *
      * <p>Validation flow (no exceptions thrown — graceful degradation only):
      * <ol>
@@ -278,8 +285,7 @@ public final class BulletSnapshot {
 
     /**
      * Returns whether a per-bullet state id has been explicitly written to
-     * the state map, with registry validation (设计文档 §状态存储系统
-     * per-bullet).
+     * the state map, with registry validation.
      *
      * <p>Validation flow (no exceptions thrown):
      * <ol>
@@ -311,7 +317,7 @@ public final class BulletSnapshot {
 
     /**
      * Removes a per-bullet state entry from the state map, restoring it to
-     * the "unset" state (设计文档 §状态存储系统 per-bullet).
+     * the "unset" state.
      *
      * <p>No registry access is required because removal does not need to
      * know the value type. Subsequent reads via
@@ -389,7 +395,7 @@ public final class BulletSnapshot {
     }
 
     /**
-     * 深拷贝本快照（stats/traits/state 防御拷贝），供多弹丸循环逐颗分化（规格 §3.2）。
+     * 深拷贝本快照（stats/traits/state 防御拷贝），供多弹丸循环逐颗分化。
      */
     public BulletSnapshot copy() {
         BulletSnapshot copied = new BulletSnapshot(stats, traits, damageType, shooter, gunId, gunInstanceUuid, state);

@@ -15,7 +15,7 @@ import org.yanbwe.modularshoot.registry.gun.BulletStyle;
  * participates in none of the vanilla entity traversal or logic pipelines.
  * This upholds the core design principle that "bullets are not implemented as
  * Minecraft entities" and avoids the client-side entity-iteration cost that
- * hundreds of per-shot entities would impose (设计文档 §渲染对象与渲染管理器).</p>
+ * hundreds of per-shot entities would impose.</p>
  *
  * <p>Lifecycle is driven entirely by network sync: the client-side
  * {@code BulletRenderManager} creates, updates and destroys instances in
@@ -28,10 +28,9 @@ import org.yanbwe.modularshoot.registry.gun.BulletStyle;
  * {@code renderMode}, {@code scale}) are intentionally mutable so that the
  * render manager and visual hooks ({@code onVisualTick}) can adjust a
  * bullet's appearance in-flight — e.g. swapping texture, scaling on
- * proximity, or switching between billboard and 3d modes (设计文档
- * §客户端视觉同步与渲染).</p>
+ * proximity, or switching between billboard and 3d modes.</p>
  *
- * <p>Position interpolation (回弹修复): {@link #prevPosition} lags one sync
+ * <p>Position interpolation: {@link #prevPosition} lags one sync
  * segment behind {@link #position} and is used by the renderer to smooth
  * high-speed bullets across frames. The interpolation factor is
  * <em>time-based</em> — {@link #getInterpolationFactor(long)} derives it from
@@ -44,7 +43,7 @@ import org.yanbwe.modularshoot.registry.gun.BulletStyle;
  * each sync tick; it atomically archives the old position before applying the
  * new one and records the segment timing. Direct {@link #setPosition(Vec3)}
  * is available for callers that manage {@code prevPosition} and segment
- * timing themselves (设计文档 §位置插值).</p>
+ * timing themselves.</p>
  *
  * @see BulletStyle.RenderMode
  */
@@ -58,7 +57,7 @@ public final class BulletRenderObject {
 
     /**
      * Default expected segment duration in millis — one server tick at a
-     * healthy 20 TPS (回弹修复). Used for the first segment after creation,
+     * healthy 20 TPS. Used for the first segment after creation,
      * before any real inter-update elapsed time has been measured.
      */
     private static final long DEFAULT_SPAN_MILLIS = 50L;
@@ -74,34 +73,32 @@ public final class BulletRenderObject {
     /**
      * Composed tint (channel-wise product of all TintModifiers), or
      * {@code null} as the client-side sentinel for the white identity
-     * {@code (1,1,1,1)} (设计规格 §4.5 — the wire already collapses white to
-     * a null sentinel; the renderer rebuilds white when null).
+     * {@code (1,1,1,1)}.
      */
     @Nullable private Vector4f composedTint;
     /** Additive attach_layer data in source order; empty when none. */
     private List<LayerData> layers = List.of();
     /**
      * Wall-clock time (millis) when the interpolation pair was last advanced
-     * (回弹修复). {@code 0} is the sentinel "no segment started yet" — the
+     *. {@code 0} is the sentinel "no segment started yet" — the
      * factor stays 0 (hold at the initial position) until the first
      * {@link #updatePosition(Vec3, long)} call.
      */
     private long lastUpdateMillis;
     /**
      * Expected duration of the current interpolation segment in millis
-     * (回弹修复). Adapted to the previously measured inter-update elapsed time
+     *. Adapted to the previously measured inter-update elapsed time
      * so a slower server produces a slower crawl instead of a snap; defaults
      * to {@link #DEFAULT_SPAN_MILLIS} before any measurement exists.
      */
     private long expectedSpanMillis = DEFAULT_SPAN_MILLIS;
 
-    /** Shared empty extension payload sentinel (审查 E4). */
+    /** Shared empty extension payload sentinel. */
     private static final byte[] NO_EXTRA = new byte[0];
 
     /**
      * Third-party sync extension payload carried by the last full/delta
-     * entry (审查 E4 — see
-     * {@link org.yanbwe.modularshoot.network.BulletSyncExtraRegistry}).
+     * entry.
      * Consumers split it with
      * {@link org.yanbwe.modularshoot.network.BulletSyncExtraRegistry#split(byte[])}.
      */
@@ -145,7 +142,7 @@ public final class BulletRenderObject {
 
     /**
      * Returns the third-party sync extension payload from the last applied
-     * full/delta entry (审查 E4); an empty array when no provider
+     * full/delta entry; an empty array when no provider
      * contributes data. Split it via
      * {@link org.yanbwe.modularshoot.network.BulletSyncExtraRegistry#split(byte[])}.
      *
@@ -156,7 +153,7 @@ public final class BulletRenderObject {
     }
 
     /**
-     * Replaces the third-party sync extension payload (审查 E4); a
+     * Replaces the third-party sync extension payload; a
      * {@code null} argument restores the empty payload.
      *
      * @param extra the new extension payload
@@ -197,7 +194,7 @@ public final class BulletRenderObject {
      *
      * <p>This is the canonical way to move a render object each sync tick —
      * it guarantees the interpolation pair stays consistent without requiring
-     * the caller to remember the two-step dance (设计文档 §位置插值). See
+     * the caller to remember the two-step dance. See
      * {@link #updatePosition(Vec3, long)} for the timing semantics.</p>
      */
     public void updatePosition(Vec3 newPosition) {
@@ -206,7 +203,7 @@ public final class BulletRenderObject {
 
     /**
      * Advances the bullet in one atomic step with an explicit segment time
-     * (回弹修复).
+     *.
      *
      * <p>Archives the current position as {@code prevPosition}, stores the new
      * position, and advances the time-based interpolation bookkeeping: the
@@ -241,7 +238,7 @@ public final class BulletRenderObject {
 
     /**
      * Returns the time-based interpolation factor for the current segment
-     * (回弹修复).
+     *.
      *
      * <p>Grows from 0 at the last {@link #updatePosition(Vec3, long)} call to
      * 1 over the expected span, then saturates at 1 — the renderer holds the
@@ -315,7 +312,7 @@ public final class BulletRenderObject {
 
     /**
      * Returns the composed tint, or {@code null} as the white-identity
-     * sentinel (设计规格 §4.5). Renderers multiply their vertex colour by this
+     * sentinel. Renderers multiply their vertex colour by this
      * tint; {@code null} behaves as {@code (1,1,1,1)}.
      *
      * @return the composed tint, or {@code null} for white identity
@@ -342,10 +339,9 @@ public final class BulletRenderObject {
 
     /**
      * Client-side per-layer render data, mirroring the wire
-     * {@code FullBulletEntry.LayerEntryFull} shape. Fields are mutable via
-     * the record (design decision: {@code onVisualTick} hooks may reassign
-     * the list via {@link BulletRenderObject#setLayers} to animate layers
-     * in-flight; individual entries stay immutable).
+     * {@code FullBulletEntry.LayerEntryFull} shape. The layer list is mutable
+     * through {@link BulletRenderObject#setLayers} so {@code onVisualTick}
+     * hooks can animate layers in-flight; individual entries stay immutable.
      *
      * @param renderMode     {@code "billboard"} or {@code "3d"} tag
      * @param texture        billboard texture path, {@code null} for 3d layers

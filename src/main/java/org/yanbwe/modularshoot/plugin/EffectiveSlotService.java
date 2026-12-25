@@ -17,8 +17,7 @@ import org.yanbwe.modularshoot.registry.gun.GunDefinition;
 import org.yanbwe.modularshoot.registry.gun.GunRegistry;
 
 /**
- * Effective slot computation for the {@code adds_slots} extension
- * (设计规格 §adds_slots 槽位扩展 §4).
+ * Effective slot computation for the {@code adds_slots} extension.
  *
  * <p>The effective slot configuration of a gun is <strong>not</strong> the
  * static {@code gunDef.slots()} map alone: every installed plugin's
@@ -64,7 +63,7 @@ public final class EffectiveSlotService {
             for (Map.Entry<ResourceLocation, Integer> e : def.addsSlots().entrySet()) {
                 // 饱和加法：两个大贡献（如 15 亿 + 15 亿）若用 Integer::sum 会
                 // 回绕为负容量，导致槽位永久不可装、非 force 卸载全被
-                // WOULD_OVERFLOW 锁死（稳健性修复）。
+                // WOULD_OVERFLOW 锁死。
                 result.merge(e.getKey(), e.getValue(), EffectiveSlotService::saturatingAdd);
             }
         }
@@ -154,7 +153,7 @@ public final class EffectiveSlotService {
      * <p>枪械定义缺失时保守放行（{@code false}）——容量无法证明，不阻塞卸载。
      * 已装插件定义缺失（降级）按贡献 0 参与判定。</p>
      *
-     * <p><strong>口径说明（审查 O6）：</strong>定义缺失时卸载放行与安装硬拦是刻意不对称：
+     * <p><strong>口径说明：</strong>定义缺失时卸载放行与安装硬拦是刻意不对称：
      * 损坏/降级的插件必须始终可被移除，而安装新插件在定义缺失时被
      * {@code PluginInstallService} 以专用错误（{@code missing_definition}）拒绝。</p>
      *

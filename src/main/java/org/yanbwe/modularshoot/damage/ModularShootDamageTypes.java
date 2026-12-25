@@ -27,7 +27,7 @@ import org.yanbwe.modularshoot.ModularShoot;
  *
  * <p>Other mods may register their own damage types via the vanilla {@code damage_type} data pack
  * directory and swap them onto a {@link org.yanbwe.modularshoot.bullet.BulletSnapshot} through
- * feature hooks, as described in the design document.
+ * feature hooks.
  */
 public final class ModularShootDamageTypes {
 

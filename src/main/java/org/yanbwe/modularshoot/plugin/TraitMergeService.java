@@ -13,15 +13,17 @@ import org.yanbwe.modularshoot.component.GunData;
 import org.yanbwe.modularshoot.component.ModularShootDataComponents;
 import org.yanbwe.modularshoot.component.PluginInstance;
 import org.yanbwe.modularshoot.degradation.PluginDegradationHandler;
+import org.yanbwe.modularshoot.registry.DefinitionGeneration;
 import org.yanbwe.modularshoot.registry.ModularShootRegistries;
 import org.yanbwe.modularshoot.registry.RegistryKeyedCache;
 import org.yanbwe.modularshoot.registry.gun.GunDefinition;
 import org.yanbwe.modularshoot.registry.gun.GunRegistry;
+import org.yanbwe.modularshoot.util.GunRecognition;
 
 /**
  * Pure-function service that merges boolean traits from a gun's inherent
  * definition and its installed plugins into the final trait map consumed by
- * the shooting engine (设计文档 §布尔特性合并规则, lines 654-704).
+ * the shooting engine.
  *
  * <h2>Merge rules</h2>
  * <ol>
@@ -77,17 +79,32 @@ public final class TraitMergeService {
             new RegistryKeyedCache<>();
 
     /**
+     * Returns cumulative hit/miss statistics of the derived trait-merge cache.
+     * A hit reuses an entry for the same registry token and key (including
+     * the definition generation); a miss recomputes it.
+     *
+     * @return an immutable hit/miss snapshot
+     */
+    public static RegistryKeyedCache.Stats traitCacheStats() {
+        return TRAIT_CACHE.stats();
+    }
+
+    /**
      * Immutable composite key identifying one merge result. Deliberately
      * derived from the result-determining inputs only — the ordered plugin ids
      * (duplicates preserved) rather than full {@link PluginInstance}s, whose
      * per-instance {@code instanceUuid}s would fragment the cache across
-     * otherwise-identical guns.
+     * otherwise-identical guns. {@code definitionGeneration} is the resolver
+     * generation at computation time: Java API registration/unregistration and
+     * provider refresh change the winning plugin definitions without replacing
+     * the datapack registry instance, so the generation is part of the key.
      */
     private record TraitCacheKey(
             GunDefinition gunDefinition,
             ResourceLocation gunId,
             int modifierVersion,
-            List<ResourceLocation> pluginIds) {
+            List<ResourceLocation> pluginIds,
+            long definitionGeneration) {
     }
 
     private TraitMergeService() {
@@ -105,14 +122,18 @@ public final class TraitMergeService {
      * @param gun            the gun item stack to read {@link GunData} from
      * @param registryAccess the runtime registry view used to look up the gun
      *                       and plugin definitions
-     * @return an unmodifiable map of trait id → final boolean value; an empty
-     *         map when the stack has no gun data or the gun definition is
-     *         missing from the registry
+     * @return an unmodifiable map of trait id → final boolean value. A stack
+     *         without gun data but with a resolvable item binding contributes
+     *         the gun definition's base traits without attaching a component;
+     *         the map is empty when no gun definition can be resolved
      */
     public static Map<ResourceLocation, Boolean> computeTraits(ItemStack gun, RegistryAccess registryAccess) {
         GunData gunData = gun.get(ModularShootDataComponents.GUN_DATA.get());
         if (gunData == null) {
-            return Map.of();
+            GunDefinition gunDefinition = GunRecognition.resolveGunId(gun, registryAccess)
+                    .flatMap(gunId -> GunRegistry.getGun(registryAccess, gunId))
+                    .orElse(null);
+            return computeTraits(gun, registryAccess, gunDefinition);
         }
         GunDefinition gunDefinition = GunRegistry.getGun(registryAccess, gunData.gunId()).orElse(null);
         return computeTraits(gun, registryAccess, gunDefinition);
@@ -120,14 +141,15 @@ public final class TraitMergeService {
 
     /**
      * Computes the final boolean trait map from an already-resolved
-     * {@link GunDefinition} (设计文档 §射击路径单次解析与复用).
+     * {@link GunDefinition}.
      *
      * <p>Identical merge semantics to {@link #computeTraits(ItemStack,
      * RegistryAccess)}, but the caller supplies the {@link GunDefinition}
      * resolved earlier in the shooting entry point so the {@code guns}
-     * registry is <em>not</em> queried a second time. {@code null} gun data
-     * or {@code null} definition degrades to an empty map, matching the
-     * two-argument overload.</p>
+     * registry is <em>not</em> queried a second time. A {@code null} gun data
+     * component uses the definition's base traits only (no plugins can be
+     * installed without gun data) and never attaches a component; a
+     * {@code null} definition yields an empty map.</p>
      *
      * @param gun            the gun item stack to read {@link GunData} from
      * @param registryAccess the runtime registry view used to resolve plugin
@@ -143,9 +165,11 @@ public final class TraitMergeService {
         }
         GunData gunData = gun.get(ModularShootDataComponents.GUN_DATA.get());
         if (gunData == null) {
-            return Map.of();
+            Map<ResourceLocation, Boolean> merged = mergePluginTraits(List.of());
+            merged.putAll(gunDefinition.traits());
+            return Collections.unmodifiableMap(merged);
         }
-        // 任务 1.3：相同 (GunData 内容, modifierVersion, Registry 实例) 的结果
+        // 相同 (GunData 内容, modifierVersion, Registry 实例) 的结果
         // 直接复用，不再重新解析每个插件定义 + 排序合并。缓存键以 plugins
         // Registry 实例为弱键（reload 换实例即失效），插件成员仅投影出有序
         // pluginId 列表（重复保留），配合 modifierVersion 覆盖安装/卸载/锁定。
@@ -156,7 +180,8 @@ public final class TraitMergeService {
                     gunDefinition,
                     gunData.gunId(),
                     gunData.modifierVersion(),
-                    gunData.installedPlugins().stream().map(PluginInstance::pluginId).toList());
+                    gunData.installedPlugins().stream().map(PluginInstance::pluginId).toList(),
+                    DefinitionGeneration.current());
             return TRAIT_CACHE.computeIfAbsent(pluginsRegistry, key,
                     () -> computeUncached(gunData, gunDefinition, registryAccess));
         }
@@ -190,7 +215,7 @@ public final class TraitMergeService {
      * <p>Degraded plugins (whose definition is missing from the registry) are
      * filtered out up-front by
      * {@link PluginDegradationHandler#filterValidPlugins} so their trait
-     * overrides never participate in the merge (设计文档 §插件 pluginId 失效降级).
+     * overrides never participate in the merge.
      * Each remaining {@link PluginInstance} is resolved to its
      * {@link PluginDefinition} via
      * {@link PluginRegistry#getPlugin(RegistryAccess, ResourceLocation)};
@@ -198,9 +223,9 @@ public final class TraitMergeService {
      * resulting stream is an ordered stream, so
      * {@link java.util.stream.Stream#sorted(Comparator) Stream.sorted} is
      * stable and equal-priority plugins retain their relative install
-     * order (设计文档 line 668).</p>
+     * order.</p>
      *
-     * <p><b>Defensive double-filtering (S30).</b> The pipeline applies two
+     * <p><b>Defensive double-filtering.</b> The pipeline applies two
      * filters that, on the surface, appear to reject the same set of plugins:
      * first {@link PluginDegradationHandler#filterValidPlugins} drops
      * instances whose {@code pluginId} does not resolve, then the
