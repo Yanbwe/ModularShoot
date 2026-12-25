@@ -1,7 +1,7 @@
 plugins {
     id 'java-library'
     id 'maven-publish'
-    id 'net.neoforged.moddev' version '2.0.141'
+    id 'net.neoforged.moddev' version '2.0.151'
     id 'idea'
     id 'jacoco'
     id 'checkstyle'
@@ -172,7 +172,7 @@ dependencies {
     // implementation project(":myproject")
 
     // JUnit 5 for unit tests (codec round-trip, data transformation tests)
-    testImplementation 'org.junit.jupiter:junit-jupiter:5.10.2'
+    testImplementation 'org.junit.jupiter:junit-jupiter:6.1.3'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 
     // For more info:
