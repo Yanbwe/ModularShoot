@@ -9,7 +9,6 @@ import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.common.NeoForge;
 
 import org.jetbrains.annotations.Nullable;
-import org.yanbwe.modularshoot.client.hit.HitMarkerState;
 import org.yanbwe.modularshoot.client.event.ClientBulletHitEvent;
 import org.yanbwe.modularshoot.network.BulletHitS2CPacket.HitType;
 
@@ -22,11 +21,10 @@ import org.yanbwe.modularshoot.network.BulletHitS2CPacket.HitType;
  * deliberately spawns <b>no</b> default hit particles — visual effects are
  * left entirely to extensions via {@link ClientBulletHitEvent}. The only
  * default behaviour here is playing the data-driven hit sound resolved from
- * the gun definition's {@code sounds} slots — silent when not configured —
- * and showing the short-lived crosshair hit marker (white hit, red kill,
- * grey block hit; see {@link HitMarkerState}). Before playing, a
- * {@link ClientBulletHitEvent} is posted to the game bus; cancelling it skips
- * both default effects entirely so extensions can take over.</p>
+ * the gun definition's {@code sounds} slots — silent when not configured.
+ * Before playing, a {@link ClientBulletHitEvent} is posted to the game bus;
+ * cancelling it skips the default sound entirely so extensions can take
+ * over.</p>
  *
  * <p><b>Client-only.</b> Referenced solely from the S→C payload handler in
  * {@link org.yanbwe.modularshoot.client.ClientPayloadHandlers}, invoked only
@@ -73,7 +71,6 @@ public final class ClientHitEffectHandler {
                 new ClientBulletHitEvent(level, hitPos, hitType, hitEntityId, soundId, kill)).isCanceled()) {
             return;
         }
-        HitMarkerState.shared().trigger(hitType, kill, System.nanoTime());
         playConfiguredSound(level, hitPos, soundId);
     }
 

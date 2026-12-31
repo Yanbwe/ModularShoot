@@ -14,7 +14,7 @@ import org.jetbrains.annotations.Nullable;
  *
  * <p>Sent by the server to inform clients that a bullet has impacted
  * something (entity, block, or pierced through a target) so they can play
- * the appropriate impact effect (particles, sound, hit-marker). The server
+ * the appropriate impact effect (particles, sound). The server
  * is the sole authority on hit resolution and damage; clients only render
  * the resulting visual feedback and never mutate game state.</p>
  *
@@ -50,7 +50,7 @@ import org.jetbrains.annotations.Nullable;
  * @param soundId    枪械定义 sounds 槽位解析出的命中音效 ID，未配置时为
  *                   null；客户端据此播放数据驱动音效
  * @param kill       该次命中是否击杀了目标；仅实体命中可能为 true，
- *                   客户端据此把准星命中标记染成击杀色
+ *                   客户端在命中事件中向扩展提供该信息
  */
 public record BulletHitS2CPacket(
         int bulletId,

@@ -16,7 +16,7 @@
 - **More complete developer APIs**: read-only queries for guns, plugins, traits, sounds, attribute values, and player state, plus tooltip sections that can be registered and unregistered.
 - **Layered gun and plugin tooltips**: by default only core values and a compact plugin bar are shown. Hold Shift for all attributes, traits, and plugin details; Ctrl for all attributes; Alt for traits and brief descriptions. With a player context the final attribute values are shown; item previews and similar contexts show base values with a note. Long plugin descriptions fold, and their expanded view matches the plugin item tooltip.
 - **Clearer player commands and feedback**: new `list guns`, `list plugins`, argument-less help, completion for guns, plugins, and slot types, plus operator commands to uninstall and lock plugins. Installation, uninstallation, locking, validation, and offhand restrictions all give translatable explanations.
-- **Hit feedback and example content**: hits play the gun's configured sound (including piercing hits), and colored crosshair markers distinguish normal hits, kills, and block hits. The examples provide 3 guns, 17 plugins, 4 slot types, and 20 creative-tab entries; the action-key demo reports the gun name and installed plugin count.
+- **Hit feedback and example content**: hits play the gun's configured sound (including piercing hits). The examples provide 3 guns, 17 plugins, 4 slot types, and 20 creative-tab entries; the action-key demo reports the gun name and installed plugin count.
 
 ### Changed
 

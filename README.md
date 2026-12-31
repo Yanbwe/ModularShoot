@@ -40,9 +40,9 @@ The three examples are the Blood Sword (melee/support slots, multiple pellets), 
 
 ## 3. 开火 / Shoot
 
-主手握住枪，**按住左键**（攻击键）即可开火；打开任意界面时会暂停射击。枪不会近战攻击，也不会破坏方块。命中时准星旁会出现命中标记——白色为命中、红色为击杀、灰色为命中方块——同时播放枪械配置的命中音效。
+主手握住枪，**按住左键**（攻击键）即可开火；打开任意界面时会暂停射击。枪不会近战攻击，也不会破坏方块。命中时播放枪械配置的命中音效。
 
-Hold a gun in your main hand and **hold left click** (attack key) to fire; opening any screen pauses shooting. Guns never melee or break blocks. On hit a hit marker appears around the crosshair — white for a hit, red for a kill, grey for a block — and the gun's configured hit sound plays.
+Hold a gun in your main hand and **hold left click** (attack key) to fire; opening any screen pauses shooting. Guns never melee or break blocks. On hit the gun's configured hit sound plays.
 
 ## 4. 动作键 / Action key
 
