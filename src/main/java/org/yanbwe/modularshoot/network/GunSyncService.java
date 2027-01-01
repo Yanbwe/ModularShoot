@@ -5,7 +5,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
-import net.minecraft.core.RegistryAccess;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.ItemStack;
@@ -18,7 +17,6 @@ import org.jetbrains.annotations.Nullable;
 import org.yanbwe.modularshoot.ModularShoot;
 import org.yanbwe.modularshoot.attribute.AttributeModifierService;
 import org.yanbwe.modularshoot.component.GunData;
-import org.yanbwe.modularshoot.component.GunModifierFreshness;
 import org.yanbwe.modularshoot.component.ModularShootDataComponents;
 import org.yanbwe.modularshoot.component.PluginInstance;
 import org.yanbwe.modularshoot.plugin.event.PostPluginInstallEvent;
@@ -406,22 +404,9 @@ public final class GunSyncService {
      *               {@code null}
      */
     private static void refreshInventoryGunModifiers(ServerPlayer player) {
-        // Single shared modifier-recompute implementation:
-        // the reload path and this login path both delegate to
-        // AttributeModifierService.refreshGunModifiersInInventory.
-        RegistryAccess access = player.registryAccess();
+        // 登录与重载共用同一套刷新逻辑，并记录当前定义版本以便后续同步。
         AttributeModifierService.refreshGunModifiersInInventory(
-                player.getInventory().items, player.getOffhandItem(), access);
-        // The shared scan recomputed the modifiers but knows nothing
-        // about definition generations. Stamp every stale gun with the current
-        // generation, modifierVersion + 1 and a fresh revision so the sync that
-        // follows forces a client resync. Fresh guns are not written at all.
-        // Guns in chests/shulker boxes/item entities or offline inventories are
-        // not covered here and refresh lazily on their next read or fire.
-        for (ItemStack stack : player.getInventory().items) {
-            GunModifierFreshness.recordModifiersRefreshed(stack);
-        }
-        GunModifierFreshness.recordModifiersRefreshed(player.getOffhandItem());
+                player.getInventory().items, player.getOffhandItem(), player.registryAccess());
     }
 
     /**

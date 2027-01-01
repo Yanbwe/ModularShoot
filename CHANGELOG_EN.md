@@ -33,6 +33,7 @@
 - Fixed tooltips showing traits that a gun never declared.
 - Fixed corrupted or malicious bullet extension payloads being able to read out of bounds or discard later valid data; successfully decoded segments are kept and damaged parts are skipped.
 - Fixed several example plugin descriptions that disagreed with their real effects, including the guard plugin's spread reduction and the numerical and probability notes for shield, fire, and ice plugins.
+- Fixed guns in online players' inventories refreshing their stats repeatedly after `/reload`; reloaded stats are now computed once and synchronized normally.
 
 ## [0.3.1] - 2026-08-27
 

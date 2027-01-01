@@ -19,6 +19,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.ItemAttributeModifiers;
 import org.yanbwe.modularshoot.ModularShoot;
 import org.yanbwe.modularshoot.component.GunData;
+import org.yanbwe.modularshoot.component.GunModifierFreshness;
 import org.yanbwe.modularshoot.component.ModularShootDataComponents;
 import org.yanbwe.modularshoot.component.PluginInstance;
 import org.yanbwe.modularshoot.degradation.AttributeBindsDegradationHandler;
@@ -370,7 +371,9 @@ public final class AttributeModifierService {
      * refresh ({@code GunSyncService}) delegate here, so the two paths behave
      * identically rather than maintaining two copies of the scan. The 36-slot
      * main inventory and the offhand slot are scanned; armor slots are skipped
-     * since a gun cannot be equipped there.</p>
+     * since a gun cannot be equipped there. Each refreshed gun stack records the
+     * current definition generation and advances its modifier version so later
+     * reads and client synchronization use the refreshed result.</p>
      *
      * @param inventory       the player's main inventory slots
      *                        ({@code ServerPlayer#getInventory().items}); may
@@ -397,6 +400,7 @@ public final class AttributeModifierService {
         // 枪械判定统一走内部工具 GunRecognition，不经过公共 API 门面。
         if (GunRecognition.isGun(stack, registryAccess)) {
             refreshModifiers(stack, registryAccess);
+            GunModifierFreshness.recordModifiersRefreshed(stack);
             return 1;
         }
         return 0;

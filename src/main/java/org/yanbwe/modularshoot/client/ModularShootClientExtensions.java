@@ -43,7 +43,7 @@ import org.yanbwe.modularshoot.item.ModularShootItems;
  * @see RegisterClientExtensionsEvent
  * @see RegisterClientReloadListenersEvent
  */
-@EventBusSubscriber(modid = ModularShoot.MODID, bus = EventBusSubscriber.Bus.MOD, value = Dist.CLIENT)
+@EventBusSubscriber(modid = ModularShoot.MODID, value = Dist.CLIENT)
 public final class ModularShootClientExtensions {
 
     private static GunItemRenderer gunRenderer;

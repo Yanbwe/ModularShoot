@@ -87,8 +87,8 @@ public final class GunModifierFreshness {
 
     /**
      * Records that the stack's {@code ATTRIBUTE_MODIFIERS} were just recomputed
-     * from the current definitions by another refresh path (the login inventory
-     * scan of {@code AttributeModifierService.refreshGunModifiersInInventory}),
+     * from the current definitions by another refresh path (the inventory scan
+     * of {@code AttributeModifierService.refreshGunModifiersInInventory}),
      * without recomputing them a second time. When the recorded generation is
      * stale the gun data is replaced with the current generation,
      * {@code modifierVersion + 1} and a fresh revision; fresh stacks are not
